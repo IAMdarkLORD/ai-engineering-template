@@ -1,0 +1,43 @@
+# CI for Node/TypeScript projects (incl. Next.js). Activated by: template_tool.py init --stack node
+# Installs dependencies in every directory (root or one level down) that has a lockfile.
+name: ci-node
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: |
+          for lock in package-lock.json */package-lock.json; do
+            [ -f "$lock" ] || continue
+            (cd "$(dirname "$lock")" && npm ci)
+          done
+      - name: Install Playwright browsers (if used)
+        run: |
+          for d in . */; do
+            if [ -x "$d/node_modules/.bin/playwright" ]; then (cd "$d" && npx playwright install --with-deps); fi
+          done
+      - name: Full verification (lint, typecheck, build, tests, secret/migration checks)
+        run: python3 scripts/verify.py full --strict
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verification-evidence
+          path: |
+            .verification/
+            **/playwright-report/
+          if-no-files-found: ignore

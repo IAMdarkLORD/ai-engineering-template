@@ -1,0 +1,112 @@
+# ai-engineering-template
+
+A reusable **AI software engineering environment** for Claude Code: global engineering skills and
+reviewer agents, plus a project template with quality-gate hooks, verification tooling, documentation
+templates, CI starters and an evaluation framework.
+
+Goal: make Claude behave like a disciplined, evidence-driven engineering team — requirements and
+numbers before technology, tests before claims, approval before risk.
+
+## Two layers
+
+| Layer | Location | Contents | How it gets there |
+|---|---|---|---|
+| **A. Global (personal)** | `~/.claude/` | `CLAUDE.md`, 9 skills, 5 agents, personal settings | `scripts/template/install-global.sh --apply` from `global/` |
+| **B. Project template** | this repo | Project `CLAUDE.md`, `.claude/settings.json` + rules, hooks, `scripts/verify.sh`, docs templates, CI templates | `/new-project` or `template_tool.py init` |
+
+Global skills/agents are **not** copied into projects; projects only carry project-specific configuration.
+
+## Quick start
+
+```bash
+# 1. Point Claude Code at this template (already set in ~/.claude/settings.json → env):
+#    "AI_ENGINEERING_TEMPLATE": "<path to this repo>"
+
+# 2. Install/refresh the global layer (dry run first)
+scripts/template/install-global.sh
+scripts/template/install-global.sh --apply
+
+# 3. Create a project (inside Claude Code)
+/new-project a ticket booking platform for concerts, Java + Next.js
+
+#    …or directly from a shell
+python3 scripts/template/template_tool.py init ~/Desktop/Projects/ticketing \
+  --name "Ticketing" --stack java-maven,node
+
+# 4. Inside the new project
+scripts/verify.sh fast
+```
+
+## Skills (global, invoke with `/name`)
+| Skill | Use for |
+|---|---|
+| `/product-discovery` | Idea → PRD, FR/NFR, journeys, stories, acceptance criteria, MVP cut |
+| `/system-architecture` | Capacity maths, alternatives, HLD/LLD, C4/sequence/ER/deployment diagrams, failure analysis, ADRs |
+| `/backend-engineering` | Java/Spring Boot (default) and other backends: APIs, data, transactions, idempotency, concurrency |
+| `/frontend-engineering` | React/Next.js: states, accessibility, performance, security, Playwright journeys |
+| `/verification` | TDD and test strategy; evidence protocol |
+| `/performance-engineering` | Targets, k6 load/stress/spike/soak tests, bottleneck analysis, capacity planning |
+| `/production-readiness` | Docker, Terraform, CI/CD, secrets, observability, SLOs, DR, releases |
+| `/new-project` | Bootstrap a project from this template (user-invoked only) |
+| `/sync-engineering-template` | Three-way compare a project with the template and apply approved updates (user-invoked only) |
+
+## Agents (global)
+`architecture-reviewer`, `database-reviewer`, `security-reviewer` (read-only tools) ·
+`performance-reviewer` (read-only + Bash for calculations) · `verification-agent` (runs checks, may not edit).
+Ask e.g. "Use the database-reviewer agent on the new migration".
+
+## Quality gates (project hooks — `.claude/settings.json`)
+| Event | Script | What it does | Cost |
+|---|---|---|---|
+| PreToolUse `Bash` | `guard_bash.py` | Denies catastrophic commands; asks before push/deploy/destructive DB/infra ops | ~50 ms |
+| PreToolUse `Bash` `if: git commit` | `pre_commit_gate.py` | Staged secret scan + `verify.sh fast`; blocks commit on failure | only on commit |
+| PreToolUse `Write\|Edit` | `scan_secrets.py` | Blocks writing secrets; asks before writing secret files | ~50 ms |
+| PostToolUse `Write\|Edit` | `format_file.py` | Formats only the changed file (prettier/ruff/gofmt/terraform) if installed | per edit |
+| PostToolUse `Write\|Edit` | `check_migration.py` | Flags destructive/locking SQL, bad Flyway names, edits to committed migrations | only migrations |
+| Stop | `stop_verify.py` | If code changed since last green run, runs `verify.sh fast`; blocks "done" on failure | only when changed |
+
+`scripts/verify.sh fast|full|security|migrations` is the single entry point used by hooks, agents and
+CI (`--strict` in CI so missing tools fail). Evidence: `.verification/*.log`, `latest.json`, `history.jsonl`.
+
+## Template versioning and sync
+- `TEMPLATE_VERSION` (SemVer) + `CHANGELOG.md`; each project records its version and per-file hashes
+  in `.template-lock.json`.
+- In a project run `/sync-engineering-template`, or:
+  ```bash
+  T=$AI_ENGINEERING_TEMPLATE/scripts/template/template_tool.py
+  python3 $T status --project .            # template-updated / project-modified / conflict / new / removed
+  python3 $T diff   --project . <file>     # review
+  python3 $T apply  --project . <file>...  # only approved files; backups in .template-sync-backup/
+  python3 $T accept --project . <file>...  # keep project version, mark reviewed
+  ```
+
+## Publishing as a GitHub Template Repository
+`gh` must be authenticated first (`gh auth login`). Then, with your approval at each step:
+```bash
+git push -u origin main                                   # remote: github.com/IAMdarkLORD/ai-engineering-template
+gh repo edit IAMdarkLORD/ai-engineering-template --template   # mark as a template repository
+# or: GitHub → Settings → General → "Template repository"
+```
+Create a project from the GitHub template:
+```bash
+gh repo create <owner>/<name> --private --template IAMdarkLORD/ai-engineering-template --clone
+python3 $AI_ENGINEERING_TEMPLATE/scripts/template/template_tool.py adopt <name> --name "<Name>" --stack java-maven         # dry run
+python3 $AI_ENGINEERING_TEMPLATE/scripts/template/template_tool.py adopt <name> --name "<Name>" --stack java-maven --yes   # apply
+```
+Recommended alternative: `init` locally, then `gh repo create <owner>/<name> --private --source . --remote origin`.
+
+## Evaluations
+`evals/` contains 5 architecture scenarios (social photo, messaging, video, ticket booking,
+notifications), implementation and security evals, and a 10-dimension rubric. Listing a scenario does not
+mean such a system has been built or validated. See `evals/README.md`.
+
+## Maintenance
+See `TEMPLATE_MAINTENANCE.md`. Always run:
+```bash
+python3 scripts/claude-hooks/tests/test_hooks.py
+python3 scripts/template/template_tool.py verify
+```
+
+## Requirements
+macOS/Linux, Python 3.9+, git. Optional per stack: JDK 21 + Maven, Node 22, Docker (Testcontainers),
+k6, Terraform, ruff, gitleaks. Missing tools are reported as `SKIPPED`/`NOT VERIFIED`, never as passing.

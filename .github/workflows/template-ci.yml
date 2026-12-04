@@ -1,0 +1,25 @@
+# Template self-check (template-only: excluded from generated projects via .template-exclude).
+name: template-ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify-template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Hook unit tests
+        run: python3 scripts/claude-hooks/tests/test_hooks.py
+      - name: Template verification (configs, skills, agents, evals, secrets)
+        run: python3 scripts/template/template_tool.py verify
+      - name: Generate a project and verify it
+        run: |
+          python3 scripts/template/template_tool.py init "$RUNNER_TEMP/demo" --name "CI Demo" --stack java-maven,node
+          python3 scripts/template/template_tool.py verify --project "$RUNNER_TEMP/demo"

@@ -1,0 +1,11 @@
+# Engineering workflow rules (always loaded)
+
+- Scale the process to the change (see global CLAUDE.md). Small fixes: test → fix → verify. New
+  capabilities: plan → TDD → `scripts/verify.sh full` → reviewer agent for risky areas.
+- Architecture-affecting decisions get an ADR in `docs/architecture/adr/` (template:
+  `docs/templates/adr.md`) and user approval before implementation.
+- Keep docs and diagrams in sync with code in the same change. Stale docs are bugs.
+- Evidence: cite `scripts/verify.sh` output and the `.verification/` log path. Missing tools are
+  `NOT VERIFIED`, never PASS.
+- Never commit, push, deploy, delete, or run destructive DB/infra commands without approval.
+- Don't edit `.template-lock.json` by hand; use `/sync-engineering-template`.

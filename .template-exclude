@@ -1,0 +1,12 @@
+# Paths in the template that are NOT copied into generated projects (template_tool.py).
+# Trailing slash = directory prefix; otherwise fnmatch against the repo-relative path.
+global/
+evals/
+scripts/template/
+scaffold/
+.github/workflows/template-ci.yml
+README.md
+CHANGELOG.md
+TEMPLATE_VERSION
+TEMPLATE_MAINTENANCE.md
+.template-exclude
