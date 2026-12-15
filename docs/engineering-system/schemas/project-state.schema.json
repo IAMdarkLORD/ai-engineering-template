@@ -49,12 +49,14 @@
         },
         "skippedPhases": {
           "type": "array",
+          "description": "Optional or inactive conditional phases skipped with --force and an explicit reason. Mandatory phases must not appear.",
           "items": {
             "type": "object",
             "required": ["phase", "reason"],
             "properties": {
               "phase": { "type": "string" },
-              "reason": { "type": "string" }
+              "reason": { "type": "string", "minLength": 1 },
+              "at": { "type": "string" }
             }
           }
         }
@@ -87,6 +89,31 @@
       }
     },
     "remediationRound": { "type": "integer", "minimum": 0 },
+    "readinessCriteriaMet": { "type": "boolean" },
+    "componentDesignRequired": {
+      "type": "boolean",
+      "description": "When true, COMPONENT_DESIGN cannot be skipped and implementation requires LLD files."
+    },
+    "verificationEvidence": {
+      "type": ["object", "null"],
+      "description": "Record of a real verification run. status pass is accepted only when logPath exists and is non-empty. Missing tools are not a pass.",
+      "required": ["status", "command", "logPath"],
+      "properties": {
+        "status": { "type": "string", "enum": ["pass", "fail", "not_verified"] },
+        "command": { "type": "string", "minLength": 1 },
+        "logPath": { "type": "string", "minLength": 1 },
+        "completedAt": { "type": "string" }
+      }
+    },
+    "completionExemption": {
+      "type": ["object", "null"],
+      "required": ["authorizedBy", "reason"],
+      "properties": {
+        "authorizedBy": { "type": "string", "minLength": 2 },
+        "reason": { "type": "string", "minLength": 1 },
+        "at": { "type": "string" }
+      }
+    },
     "lastCompletedOperation": {
       "type": "object",
       "required": ["at", "operation"],

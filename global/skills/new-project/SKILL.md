@@ -68,8 +68,12 @@ rules (e.g. "never oversell"), and links to docs. Keep it under ~100 lines.
 - If the stack needs custom checks, create `.claude/verify.json` (see `scripts/verify.py` docstring).
 
 ### 7. Initial PRD
-Run the `/product-discovery` workflow with what you know; write `docs/product/PRD.md` from
-`docs/templates/prd.md`; mark assumptions. Ask the user to confirm scope and NFR numbers.
+Inspect documents, manuals, requirements, and designs the user already supplied before asking anything.
+Run `/product-discovery` with that material and write `docs/product/PRD.md` from `docs/templates/prd.md`.
+Ask only for missing facts that would change scope, security, cost, or an irreversible decision.
+Record reversible unknowns, including unknown NFR numbers, as explicit assumptions with a range and continue.
+Do not add a separate confirmation gate for scope or NFR numbers. Those are not the architecture approval.
+Consequential `HUMAN_APPROVAL_REQUIRED` items travel into the orchestrator's single approval package.
 
 ### 8. Begin engineering lifecycle
 Run `/engineering-orchestrator` so `docs/engineering/project-state.json` tracks phase and next actions.
@@ -92,6 +96,6 @@ initial architecture notes or ADR, validation output.
 - [ ] No `.git` from the template, no template-only files, no secrets copied.
 - [ ] CLAUDE.md filled with real project facts; no `{{PLACEHOLDER}}` left.
 - [ ] Stack workflow present only for chosen stacks.
-- [ ] PRD draft with explicit assumptions; user asked to confirm.
+- [ ] PRD draft with explicit assumptions; the user was asked only where information was missing and material.
 - [ ] `template_tool.py verify --project` PASSED (output shown).
 - [ ] No commit/push/remote creation without approval.

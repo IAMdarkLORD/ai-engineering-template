@@ -35,7 +35,8 @@ Never invent business facts silently — every assumption is labelled and listed
 8. **Non-functional requirements.** Numbered `NFR-x` with numbers: users (DAU/MAU, peak concurrency),
    read/write mix, latency targets (p95/p99), availability (e.g. 99.9% = 43.8 min/month), durability,
    data retention, RPO/RTO, compliance (GDPR, PCI, HIPAA), accessibility (WCAG 2.2 AA), supported
-   platforms, localisation, cost ceiling. If unknown, propose a range and tag it as an assumption.
+   platforms, localisation, cost ceiling. If unknown, propose a range and record it as an assumption.
+   When the orchestrator delegated this skill, that assumption is not a separate confirmation checkpoint.
 9. **Business rules.** `BR-x`: invariants, state machines (Mermaid `stateDiagram-v2`), limits,
    permissions, pricing/refund rules, time zones, idempotency of money/inventory movements.
 10. **User stories.** `US-x`: "As a <persona>, I want <capability>, so that <outcome>", linked to FRs.

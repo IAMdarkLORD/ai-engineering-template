@@ -4,8 +4,8 @@
 Standard library only.
 
   validate          --project DIR [--target all|state|decisions|artifacts|baseline|findings|lld]
-  transition        --project DIR --to PHASE [--force]
-  approve-baseline  --project DIR --approver HUMAN_NAME
+  transition        --project DIR --to PHASE [--force --skip-reason TEXT]
+  approve-baseline  --project DIR --approver ATTESTED_NAME --attest "APPROVE BASELINE <version>"
   impact            --project DIR --artifact ARTIFACT_ID [--upstream ARTIFACT_ID] [--dry-run]
   experience        --tags tag1,tag2
 
@@ -28,6 +28,7 @@ from engineering_lib import (  # noqa: E402
     PHASE_ORDER,
     analyze_impact,
     load_json,
+    plan_phase_transition,
     search_experience,
     validate_all,
     validate_artifacts,
@@ -35,9 +36,8 @@ from engineering_lib import (  # noqa: E402
     validate_decisions_assumptions,
     validate_experience_index,
     validate_findings,
-    validate_phase_transition,
 )
-from io_utils import atomic_write_json  # noqa: E402
+from io_utils import atomic_write_json, atomic_write_text  # noqa: E402
 from lld_validate import validate_lld  # noqa: E402
 
 
@@ -98,19 +98,40 @@ def cmd_transition(args: argparse.Namespace) -> int:
     state = load_json(state_path)
     current = state["lifecycle"]["phase"]
     target = args.to
-    err = validate_phase_transition(root, current, target, force=args.force)
+    err, skipped = plan_phase_transition(
+        root,
+        current,
+        target,
+        force=args.force,
+        skip_reason=args.skip_reason,
+    )
     if err:
         print(f"error: {err}", file=sys.stderr)
         return 1
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     state["lifecycle"]["phase"] = target
     if target == "COMPLETE":
         state["lifecycle"]["status"] = "complete"
     else:
         state["lifecycle"]["status"] = "in_progress"
+    if skipped:
+        state["lifecycle"].setdefault("skippedPhases", [])
+        for item in skipped:
+            state["lifecycle"]["skippedPhases"].append(
+                {"phase": item["phase"], "reason": item["reason"], "at": now}
+            )
+    note = args.notes or ""
+    if skipped:
+        detail = (
+            "skipped "
+            + ", ".join(item["phase"] for item in skipped)
+            + f": {args.skip_reason}"
+        )
+        note = f"{note}; {detail}".strip("; ")
     state["lastCompletedOperation"] = {
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "at": now,
         "operation": f"transition:{current}->{target}",
-        "notes": args.notes or "",
+        "notes": note,
     }
     atomic_write_json(state_path, state)
     print(f"transition OK: {current} -> {target}")
@@ -119,7 +140,12 @@ def cmd_transition(args: argparse.Namespace) -> int:
 
 def cmd_approve_baseline(args: argparse.Namespace) -> int:
     root = _project_root(args.project)
-    ok, message, _dup = approve_baseline(root, approver=args.approver)
+    ok, message, _dup = approve_baseline(
+        root,
+        approver=args.approver,
+        attest=args.attest,
+        decision=args.decision,
+    )
     if ok:
         print(message)
         return 0
@@ -132,17 +158,17 @@ def cmd_impact(args: argparse.Namespace) -> int:
     report, graph_errors = analyze_impact(
         root, args.artifact, upstream_id=args.upstream
     )
-    if graph_errors and not report:
-        print(json.dumps({"errors": graph_errors}, indent=2))
-        return 1
     payload = {"report": report, "graphErrors": graph_errors}
     print(json.dumps(payload, indent=2))
+    if graph_errors:
+        return 1
     if args.dry_run:
         print("(dry-run: change-impact.md not modified)", file=sys.stderr)
         return 0
     out = root / "docs" / "engineering" / "change-impact.md"
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    block = f"\n## {stamp} — impact from `{args.upstream or args.artifact}`\n\n"
+    changed = args.upstream or args.artifact
+    block = f"\n## {stamp} — impact from `{changed}`\n\n"
     for row in report:
         block += (
             f"- **{row['artifactId']}** ({row['path']}): "
@@ -159,8 +185,7 @@ def cmd_impact(args: argparse.Namespace) -> int:
             text += block
     else:
         text = "# Change impact log\n\n## Entries" + block
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
+    atomic_write_text(out, text)
     return 0
 
 
@@ -206,7 +231,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--force",
         action="store_true",
-        help="skip optional lifecycle phases only; never bypasses safety preconditions",
+        help="skip optional or inactive conditional phases only; never skips mandatory phases",
+    )
+    p.add_argument(
+        "--skip-reason",
+        default="",
+        help="required when --force skips an optional phase; stored in project-state.json",
     )
     p.add_argument("--notes", default="")
 
@@ -215,7 +245,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--approver",
         required=True,
-        help="Human approver identity (required; AI identities rejected)",
+        help=(
+            "Attested human name. Not an authenticated identity. "
+            "AI and automation names are rejected."
+        ),
+    )
+    p.add_argument(
+        "--decision",
+        choices=("approve", "reject"),
+        default="approve",
+        help="approve records the baseline; reject records an explicit rejection",
+    )
+    p.add_argument(
+        "--attest",
+        default=None,
+        help=(
+            "Exact confirmation phrase. Approve: 'APPROVE BASELINE <version>'. "
+            "Reject: 'REJECT BASELINE <version>'. Silence is not consent. "
+            "There is no --yes flag and no environment-variable bypass."
+        ),
     )
 
     p = sub.add_parser("impact")

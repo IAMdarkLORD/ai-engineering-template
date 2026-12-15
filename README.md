@@ -76,12 +76,21 @@ artifact dependencies, review findings) and `docs/architecture/baseline/baseline
 `/engineering-orchestrator` — not chat memory.
 
 ```bash
-python3 scripts/engineering/cli.py validate --project .
+python3 scripts/engineering/cli.py validate --project .          # includes every discovered LLD
 python3 scripts/engineering/cli.py validate --project . --target lld
-python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human name>"
-python3 scripts/engineering/cli.py transition --project . --to ARCHITECTURE_DRAFT
+python3 scripts/engineering/cli.py approve-baseline --project . \
+  --approver "<attested human name>" --attest "APPROVE BASELINE 1.0.0"
+python3 scripts/engineering/cli.py transition --project . --to IMPLEMENTATION \
+  --force --skip-reason "No high-risk component needs an LLD yet"
 python3 scripts/engineering/cli.py impact --project . --artifact HLD --upstream PRD --dry-run
 ```
+
+`validate --target all` checks discovered LLDs and does not require an LLD before component design.
+`impact` exits non-zero when the graph is invalid. `--dry-run` does not change `change-impact.md`.
+`--force` skips only inactive conditional phases (`HUMAN_DECISION_REQUIRED` when nothing is waiting,
+`COMPONENT_DESIGN` when the risk profile does not require it) and needs `--skip-reason`.
+Baseline approval records attestation, not authenticated identity. The CLI will not treat silence,
+a recommendation, or `--yes` as consent. An interrupted approval is resumed from `approval-journal.json`.
 
 ## Template versioning and sync
 - `TEMPLATE_VERSION` (SemVer) + `CHANGELOG.md`; each project records its version and per-file hashes

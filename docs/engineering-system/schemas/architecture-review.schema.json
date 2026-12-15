@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ai-engineering-template/architecture-review",
+  "title": "Architecture review completion record",
+  "description": "Evidence that independent reviewers ran. An empty findings file or a prose summary is not completion. schemaVersion stays 1. Projects still in DISCOVERY, REQUIREMENTS_DRAFT, or ARCHITECTURE_DRAFT may omit this file; validators then treat the review as not_started.",
+  "type": "object",
+  "required": ["schemaVersion", "status", "reviewers"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "status": {
+      "type": "string",
+      "enum": [
+        "not_started",
+        "in_progress",
+        "completed_with_blockers",
+        "completed_eligible"
+      ]
+    },
+    "completedAt": { "type": ["string", "null"] },
+    "artifactsReviewed": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "reviewers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["reviewer", "status"],
+        "properties": {
+          "reviewer": {
+            "type": "string",
+            "enum": [
+              "architecture-reviewer",
+              "database-reviewer",
+              "security-reviewer",
+              "performance-reviewer"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["not_started", "in_progress", "completed", "exempt"]
+          },
+          "reportPath": { "type": "string" },
+          "exemptionReason": { "type": "string" },
+          "exemptedBy": { "type": "string" }
+        }
+      }
+    },
+    "findingsSummary": {
+      "type": "object",
+      "required": ["total", "openCritical", "openHigh", "acceptedHigh"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "openCritical": { "type": "integer", "minimum": 0 },
+        "openHigh": { "type": "integer", "minimum": 0 },
+        "acceptedHigh": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

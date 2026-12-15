@@ -6,6 +6,23 @@ MINOR for new capabilities, PATCH for fixes and wording.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-15
+### Added
+- Architecture review record (`docs/engineering/architecture-review.json`) and per-reviewer JSON reports.
+  Empty findings or a generated summary do not count as a completed review. Applicable reviewers follow
+  persistence, sensitive-data, and performance scope, with documented exemptions.
+- Explicit baseline attestation phrase (`--attest "APPROVE BASELINE <version>"` or `REJECT BASELINE <version>`).
+  `--approver` is recorded as human attestation, not authenticated identity. No `--yes` or environment bypass.
+- Recoverable approval journal so an interrupted `approve-baseline` can be retried without duplicate audit rows.
+- Path-aware lifecycle transitions. `--force` skips only inactive conditional phases and requires `--skip-reason`.
+- `validate --target all` checks every discovered LLD. `impact` returns non-zero for unknown ids, cycles, and broken dependencies, and `--dry-run` does not modify `change-impact.md`.
+- Engineering unit tests in `.github/workflows/template-ci.yml`, including feature-branch pushes.
+
+### Changed
+- `new-project` no longer asks for a separate scope and NFR confirmation before the orchestrator.
+  Missing reversible facts are assumptions. The orchestrator still owns the architecture approval package.
+- Lifecycle evidence for architecture approval, implementation, production readiness, and completion is enforced by the CLI. Missing verification output is not a pass.
+
 ## [2.0.1] - 2026-12-15
 ### Added
 - `validate --target lld`: JSON frontmatter validation against `baseline.json` (componentId, ownership, version).

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ai-engineering-template/architecture-approval-package",
+  "title": "Consolidated architecture approval package",
+  "description": "The orchestrator writes this file and asks the human to approve or reject it. The file is not itself consent. Consent is the exact attestation phrase passed to approve-baseline.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "baselineVersion",
+    "recommendation",
+    "reviewStatus",
+    "outstandingDecisions",
+    "risks"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "baselineVersion": { "type": "string" },
+    "recommendation": { "type": "string", "minLength": 15 },
+    "reviewStatus": { "const": "completed_eligible" },
+    "outstandingDecisions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "risks": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

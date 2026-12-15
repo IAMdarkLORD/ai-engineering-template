@@ -2,12 +2,38 @@
 
 ## Select reviewers
 
+Applicability is computed from the baseline (components, data ownership, interfaces, constraints,
+`reviewScope`). Do not require every reviewer for every project.
+
 | Trigger | Reviewers |
 |---|---|
-| HLD / baseline | architecture-reviewer (+ security, performance as needed) |
-| DDL / migrations | database-reviewer |
-| Auth / PII / uploads | security-reviewer |
-| NFR numbers / hot paths | performance-reviewer |
+| Every architecture approval | architecture-reviewer (required; no exemption) |
+| Data ownership, persistence, DDL, or `reviewScope.persistence` | database-reviewer |
+| Auth, PII, payments, credentials, or `reviewScope.authenticationOrSensitiveData` | security-reviewer |
+| Latency, throughput, hot paths, or `reviewScope.performanceSensitive` | performance-reviewer |
+
+Write one report per completed reviewer at `docs/engineering/reviews/<reviewer>.json`:
+
+```json
+{
+  "schemaVersion": 1,
+  "reviewer": "architecture-reviewer",
+  "status": "completed",
+  "completedAt": "2026-12-15T12:00:00+00:00",
+  "method": "independent-reviewer-agent",
+  "checklistCompleted": true,
+  "artifactsReviewed": [
+    "docs/architecture/hld.md",
+    "docs/architecture/baseline/baseline.json"
+  ],
+  "findingIds": []
+}
+```
+
+`method` must be `independent-reviewer-agent`. A summary field does not complete the review.
+Record the rollup in `docs/engineering/architecture-review.json` with status `not_started`,
+`in_progress`, `completed_with_blockers`, or `completed_eligible`. The CLI recomputes that status
+and rejects a rollup the reports do not support.
 
 Provide: requirements digest, baseline version, relevant LLD excerpts, capacity assumptions.
 
@@ -22,8 +48,11 @@ Provide: requirements digest, baseline version, relevant LLD excerpts, capacity 
 
 ## Exit criteria (architecture approval)
 
-- No open **critical** findings.
-- **High** resolved, or accepted in `approvals.md` with authorized human.
+- Review evidence status is `completed_eligible` (not an empty findings file).
+- No open **critical** findings. Critical findings are remediated, not accepted away.
+- **High** findings are remediated, or accepted on the finding (`acceptedBy`, `acceptedAt`, `reason`) and copied into `approvals.md`.
 - Medium/low resolved, deferred with owner, or accepted.
-- No unresolved baseline contradictions (`validate --target baseline`).
+- No unresolved `HUMAN_APPROVAL_REQUIRED` decisions or open assumptions that require human approval.
+- No unresolved baseline contradictions (`validate --target baseline` and `--target all`).
 - Missing evidence labelled `NOT VERIFIED` in the approval package — never implied pass.
+- The human has replied with approval or rejection. Then run `approve-baseline` with their phrase.

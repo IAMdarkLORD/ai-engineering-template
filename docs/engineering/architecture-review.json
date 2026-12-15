@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "status": "not_started",
+  "completedAt": null,
+  "artifactsReviewed": [],
+  "reviewers": [],
+  "findingsSummary": {
+    "total": 0,
+    "openCritical": 0,
+    "openHigh": 0,
+    "acceptedHigh": 0
+  },
+  "note": "Empty findings.json is not review evidence. Leave status at not_started until independent reviewer reports exist."
+}

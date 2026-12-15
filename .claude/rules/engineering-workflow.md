@@ -4,8 +4,10 @@
   capabilities: plan → TDD → `scripts/verify.sh full` → reviewer agent for risky areas.
 - Architecture-affecting decisions get an ADR in `docs/architecture/adr/` (template:
   `docs/templates/adr.md`) and traceability in `docs/engineering/decisions.json`. Use
-  `/engineering-orchestrator` for consolidated architecture approval; escalate only
-  `HUMAN_APPROVAL_REQUIRED` items.
+  `/engineering-orchestrator` for the one architecture approval package. Do not add a second
+  scope or NFR confirmation after discovery. Ask only for missing facts that change the result;
+  record reversible unknowns as assumptions. Escalate `HUMAN_APPROVAL_REQUIRED` items inside
+  that package. Silence is not approval.
 - Keep docs and diagrams in sync with code in the same change. Stale docs are bugs.
 - Evidence: cite `scripts/verify.sh` output and the `.verification/` log path. Missing tools are
   `NOT VERIFIED`, never PASS.

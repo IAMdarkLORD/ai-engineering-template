@@ -19,19 +19,30 @@ machine-readable architecture in `docs/architecture/baseline/baseline.json`.
 
 ## Lifecycle map (delegate to skills)
 
-| Phase | Primary skill / agents |
-|---|---|
-| DISCOVERY → REQUIREMENTS_DRAFT | `/product-discovery` |
-| ARCHITECTURE_DRAFT | `/system-architecture` (HLD + critical LLD only) |
-| INTERNAL_REVIEW | `architecture-reviewer`, `database-reviewer`, `security-reviewer`, `performance-reviewer` |
-| HUMAN_DECISION_REQUIRED | Present decision package only; continue independent work |
-| ARCHITECTURE_APPROVED | Human freezes baseline via `cli.py approve-baseline --approver <name>` (never AI) |
-| COMPONENT_DESIGN | Progressive `lld-<component>.md` within baseline |
-| IMPLEMENTATION | `/backend-engineering`, `/frontend-engineering` |
-| VERIFICATION | `/verification` + `verification-agent` |
-| PRODUCTION_READINESS | `/production-readiness` |
+Mandatory phases cannot be skipped. Conditional phases are skipped only with `--force` and
+`--skip-reason`, and only when they are not required for this project. The CLI records the skip.
 
-Record phase changes: `python3 scripts/engineering/cli.py transition --project . --to <PHASE>`.
+| Phase | Class | Primary skill / agents |
+|---|---|---|
+| DISCOVERY → REQUIREMENTS_DRAFT | mandatory | `/product-discovery` |
+| ARCHITECTURE_DRAFT | mandatory | `/system-architecture` (HLD + critical LLD only) |
+| INTERNAL_REVIEW | mandatory | Reviewers selected below |
+| HUMAN_DECISION_REQUIRED | conditional | Present outstanding decisions only; skip when none are outstanding |
+| ARCHITECTURE_APPROVED | mandatory | Human attestation via `approve-baseline` (never inferred) |
+| COMPONENT_DESIGN | conditional | Progressive `lld-<component>.md`; skip only when the risk profile does not require it |
+| IMPLEMENTATION | mandatory | `/backend-engineering`, `/frontend-engineering` |
+| VERIFICATION | mandatory | `/verification` + `verification-agent` |
+| PRODUCTION_READINESS | mandatory | `/production-readiness` after a real verification log |
+| COMPLETE | mandatory | Readiness criteria, or a human completion exemption |
+
+```bash
+python3 scripts/engineering/cli.py transition --project . --to <PHASE>
+python3 scripts/engineering/cli.py transition --project . --to IMPLEMENTATION \
+  --force --skip-reason "No high-risk component needs an LLD yet"
+```
+
+Do not jump `DISCOVERY` to `PRODUCTION_READINESS`. Do not enter implementation without an approved baseline.
+Do not write `verificationEvidence.status = pass` unless the command ran and the log file exists.
 
 ## Decision authority
 
@@ -59,22 +70,61 @@ Tag sources: `user`, `document`, `research`, `inferred`.
 
 ## Consolidated architecture approval package (single gate)
 
-After internal review + remediation (≤ `reviewPolicy.maxRemediationRounds`), present **one** package:
+After internal review and remediation (≤ `reviewPolicy.maxRemediationRounds`), write
+`docs/engineering/architecture-approval-package.json` and present **one** package in the conversation:
 
-- Recommended architecture + diagrams (from HLD)
-- Baseline version and key boundaries
-- Capacity assumptions (link assumptions IDs)
-- Review summary from `findings.json` (critical/high resolved or explicitly accepted)
-- Outstanding `HUMAN_APPROVAL_REQUIRED` items with scope
-- Human records approval only with:
-  `python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human>"`
-- Routine component LLDs afterward do not need full re-approval if they validate against the frozen baseline
+- Recommendation and the architecture baseline
+- Review results (who ran, findings, what is still open)
+- Unresolved decisions and assumptions that need a person
+- Risks, including anything marked `NOT VERIFIED`
+
+Then ask the user to approve or reject that package. Wait for an explicit answer.
+
+- Silence is not approval. A recommendation is not approval. A file you wrote is not consent.
+- Do not reuse an earlier approval for a different baseline or decision.
+- Do not type the attestation phrase yourself. Pass through the phrase the user supplied:
+
+```bash
+python3 scripts/engineering/cli.py approve-baseline --project . \
+  --approver "<name the user gave>" \
+  --attest "APPROVE BASELINE <version>"
+```
+
+Rejection:
+
+```bash
+python3 scripts/engineering/cli.py approve-baseline --project . \
+  --decision reject --approver "<name the user gave>" \
+  --attest "REJECT BASELINE <version>"
+```
+
+`--approver` is an attested display name. The CLI does not authenticate it. There is no `--yes`
+and no environment variable that approves a baseline. If the command is interrupted, run it again
+with the same approver; the journal completes the write without a second audit row.
+
+Routine component LLDs afterward do not need another full approval when they validate against the frozen baseline.
 
 ## Review coordination
 
-See `references/review-remediation.md`. Store findings in `findings.json` fields:
-`findingId`, `reviewer`, `severity`, `evidence`, `affectedArtifact`, `failureScenario`,
-`recommendation`, `remediationStatus`, `verificationEvidence`, `humanDecisionRequired`.
+See `references/review-remediation.md`. Select reviewers from the design, not from a fixed list of every agent:
+
+- `architecture-reviewer` for every architecture approval (cannot be exempted)
+- `database-reviewer` when the baseline has data ownership, persistence, or `reviewScope.persistence`
+- `security-reviewer` when authentication, sensitive data, or `reviewScope.authenticationOrSensitiveData` is in scope
+- `performance-reviewer` when latency, throughput, or `reviewScope.performanceSensitive` is in scope
+
+An exemption is a reviewer entry with `status: exempt`, a real `exemptionReason`, and a human `exemptedBy`.
+
+After a reviewer agent returns, write `docs/engineering/reviews/<reviewer>.json` with `method`
+`independent-reviewer-agent`, `checklistCompleted: true`, `artifactsReviewed`, and `findingIds`
+(an empty array when there were none). Then set `docs/engineering/architecture-review.json`.
+The CLI recomputes status. You must not mark the review `completed_eligible` because you wrote a summary.
+An empty `findings.json` does not prove a review happened.
+
+Store findings in `findings.json`: `findingId`, `reviewer`, `severity`, `evidence`, `affectedArtifact`,
+`failureScenario`, `recommendation`, `remediationStatus`, `verificationEvidence`, `humanDecisionRequired`.
+Accept a high finding only with `acceptance.acceptedBy`, `acceptedAt`, `reason`, and a matching row in
+`approvals.md`. Critical findings must be remediated, not accepted.
 
 After remediation, re-invoke the **same** reviewer agent; do not weaken findings to pass.
 

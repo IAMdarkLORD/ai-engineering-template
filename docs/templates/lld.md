@@ -8,7 +8,10 @@ Machine-readable metadata **must** be JSON frontmatter (do not rely on prose for
 ---
 ```
 
-Validate with `python3 scripts/engineering/cli.py validate --project . --target lld`.
+Place the file at `docs/architecture/lld-<component>.md`, `docs/architecture/<component>-lld.md`,
+`docs/architecture/lld.md`, or under `docs/architecture/lld/`.
+`validate --project . --target all` checks every discovered LLD and does not require one before
+component design. `validate --project . --target lld` requires at least one LLD file.
 
 | HLD link | | Status | | Owner | |
 |---|---|---|---|---|---|

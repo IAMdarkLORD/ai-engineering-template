@@ -15,15 +15,21 @@ requirement or a calculation demands it. Write down the trigger that would justi
 
 ## Inputs required
 FRs, NFRs with numbers (users, peak factor, latency, availability, retention, RPO/RTO), constraints
-(budget, team, deadline, compliance). If missing, run `/product-discovery` or state assumptions
-explicitly as `ASSUMPTION-n` and get the user to confirm the important ones.
+(budget, team, deadline, compliance). If missing, run `/product-discovery` or record assumptions
+explicitly as `ASSUMPTION-n`. Ask only when the answer changes security, cost, or an irreversible
+decision. When `/engineering-orchestrator` invoked this skill, return those items instead of opening
+a confirmation gate.
 
 ## Orchestrator integration (return structured hand-off)
 When `/engineering-orchestrator` delegates here, end with: `phaseComplete`, `artifactsWritten`,
 `decisionIds`, `findingsSummary`, `blockers`, `recommendedNextPhase`. Do **not** request consolidated
 architecture approval — the orchestrator owns the single approval package and `approve-baseline` CLI step.
 
-## Workflow (produce each artifact; pause at the gates)
+## Workflow (produce each artifact)
+
+The consolidated architecture approval is the orchestrator's gate. When this skill is invoked on its
+own, pause once for the user to confirm the architectural direction in step 4. Do not add further
+approval stops for each artifact.
 
 1. **Requirements digest.** Restate FRs and NFRs as a table; identify the 3–5 architecturally
    significant requirements (ASRs) that will drive the design (e.g. "fan-out to 10k followers in < 5 s",

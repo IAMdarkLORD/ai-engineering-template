@@ -2,7 +2,7 @@
 name: template-ci
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**", "fix/**", "release/**"]
   pull_request:
 permissions:
   contents: read
@@ -17,6 +17,8 @@ jobs:
           python-version: "3.12"
       - name: Hook unit tests
         run: python3 scripts/claude-hooks/tests/test_hooks.py
+      - name: Engineering unit tests
+        run: python3 scripts/engineering/tests/test_engineering.py -v
       - name: Template verification (configs, skills, agents, evals, secrets)
         run: python3 scripts/template/template_tool.py verify
       - name: Generate a project and verify it

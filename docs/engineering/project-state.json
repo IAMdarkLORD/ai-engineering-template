@@ -24,6 +24,8 @@
   ],
   "readinessCriteriaMet": false,
   "completionExemption": null,
+  "componentDesignRequired": false,
+  "verificationEvidence": null,
   "reviewPolicy": {
     "maxRemediationRounds": 3
   },

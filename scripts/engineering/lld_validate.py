@@ -5,7 +5,19 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-LLD_GLOB = ("lld-*.md", "lld.md")
+
+def _is_lld_markdown(path: Path) -> bool:
+    """Documented LLD locations under docs/architecture.
+
+    ``lld.md``, ``lld-<component>.md``, ``<component>-lld.md``, including files in
+    subdirectories such as ``docs/architecture/lld/``.
+    """
+    if path.suffix.lower() != ".md":
+        return False
+    if "baseline" in path.parts:
+        return False
+    stem = path.name[:-3].lower()
+    return stem == "lld" or stem.startswith("lld-") or stem.endswith("-lld")
 
 
 def parse_lld_metadata(text: str) -> tuple[dict | None, str | None]:
@@ -29,10 +41,7 @@ def discover_lld_files(root: Path) -> list[Path]:
     arch = root / "docs" / "architecture"
     if not arch.is_dir():
         return []
-    found: list[Path] = []
-    for pattern in LLD_GLOB:
-        found.extend(sorted(arch.glob(pattern)))
-    return found
+    return sorted(path for path in arch.rglob("*.md") if _is_lld_markdown(path))
 
 
 def validate_lld_file(
@@ -124,7 +133,10 @@ def validate_lld(root: Path, *, require_files: bool = True) -> list[str]:
     files = discover_lld_files(root)
     if not files:
         if require_files:
-            return ["no LLD files found under docs/architecture/ (lld-*.md)"]
+            return [
+                "no LLD files found under docs/architecture/ "
+                "(lld.md, lld-<component>.md, <component>-lld.md, or docs/architecture/lld/)"
+            ]
         return []
 
     errors: list[str] = []

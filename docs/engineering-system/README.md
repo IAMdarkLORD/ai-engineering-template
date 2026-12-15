@@ -38,14 +38,31 @@ User /engineering-orchestrator
 
 ## Lifecycle state machine
 
-Phases (enum in `project-state.json`):
+Phases (enum in `project-state.json`). Class is not the same as position in the list.
+`transition` walks every phase between the current phase and the target.
 
-`DISCOVERY` → `REQUIREMENTS_DRAFT` → `ARCHITECTURE_DRAFT` → `INTERNAL_REVIEW` →
-`HUMAN_DECISION_REQUIRED` (optional) → `ARCHITECTURE_APPROVED` → `COMPONENT_DESIGN` →
-`IMPLEMENTATION` → `VERIFICATION` → `PRODUCTION_READINESS` → `COMPLETE`
+| Phase | Class | Evidence to enter |
+|---|---|---|
+| DISCOVERY | mandatory | Project state exists |
+| REQUIREMENTS_DRAFT | mandatory | Adjacent from discovery |
+| ARCHITECTURE_DRAFT | mandatory | `requirementsVersion` above `0.0.0`, or a non-trivial `docs/product/PRD.md` |
+| INTERNAL_REVIEW | mandatory | HLD exists, names every baseline component, and each component has a responsibility |
+| HUMAN_DECISION_REQUIRED | conditional | Required only while human decisions or approval-gated assumptions are outstanding. Otherwise skippable |
+| ARCHITECTURE_APPROVED | mandatory | Approved baseline whose version matches project state, plus a review record the CLI recomputes as `completed_eligible` |
+| COMPONENT_DESIGN | conditional | Skippable unless `componentDesignRequired` or `reviewScope.exhaustiveLldRequired` is true |
+| IMPLEMENTATION | mandatory | Approved baseline. LLD files as well when component design is required |
+| VERIFICATION | mandatory | Approved baseline. Entering this phase does not invent a passing test run |
+| PRODUCTION_READINESS | mandatory | `verificationEvidence.status` is `pass` and `logPath` exists and is non-empty. A missing tool is not a pass |
+| COMPLETE | mandatory | `readinessCriteriaMet` is true, or `completionExemption` has a human `authorizedBy` and a reason |
 
-Invalid transitions are rejected by `scripts/engineering/cli.py transition`.
-Phases may be skipped when `project-state.json` records `skippedPhases` with rationale.
+`--force` skips only conditional phases that are inactive for this project, and only with
+`--skip-reason`. The reason is stored on `lifecycle.skippedPhases`. Mandatory phases cannot be
+skipped. `DISCOVERY` → `PRODUCTION_READINESS` is rejected. `ARCHITECTURE_DRAFT` → `IMPLEMENTATION`
+is rejected. `HUMAN_DECISION_REQUIRED` → `ARCHITECTURE_DRAFT` remains a rework transition.
+
+`schemaVersion` stays 1. New fields (`verificationEvidence`, `componentDesignRequired`,
+`readinessCriteriaMet`, `completionExemption`) are optional. A missing
+`architecture-review.json` before `INTERNAL_REVIEW` is treated as `not_started`.
 
 ## Decision authority matrix
 
@@ -66,7 +83,10 @@ See `schemas/` in this directory. Runtime copies live in each project's `docs/en
 
 `artifact-dependencies.json` lists nodes (`artifactId`, `version`, `status`, `upstreamVersions`,
 `requirementRefs`, `adrRefs`, `baselineVersion`). Validators detect broken links and stale downstream
-artifacts when upstream `version` increments.
+artifacts when upstream `version` increments. `impact` exits non-zero for an unknown artifact, an unknown
+upstream, a cycle, or a broken dependency, and does not record that run as success. `--dry-run` does
+not modify `change-impact.md`. `--artifact` must be the changed artifact or one of its downstream
+dependents when `--upstream` is set.
 
 ## Experience lifecycle
 
@@ -75,11 +95,25 @@ Records in `global/experience/` with `validationStatus`: `PROPOSED` | `VERIFIED`
 
 ## Review / remediation lifecycle
 
-1. Orchestrator selects reviewers by phase and artifacts.
-2. Findings land in `docs/engineering/findings.json` (structured).
-3. Routine fixes applied autonomously; bounded by `reviewPolicy.maxRemediationRounds` in project state.
-4. `verification-agent` re-runs checks; evidence in `.verification/`.
-5. Architecture approval package consolidates reviews (see orchestrator skill).
+1. Orchestrator selects reviewers from the baseline: architecture always; database when ownership or
+   persistence is declared; security when auth or sensitive data is in the design content; performance
+   when NFRs or hot paths are in scope. `reviewScope` can force a reviewer. Exemptions need a human
+   `exemptedBy` and a reason. Architecture review cannot be exempted.
+2. Each reviewer writes `docs/engineering/reviews/<reviewer>.json` (`method` must be
+   `independent-reviewer-agent`). A prose summary does not complete the review.
+3. Findings land in `docs/engineering/findings.json`. Empty findings are not proof a review ran.
+4. `docs/engineering/architecture-review.json` records status `not_started`, `in_progress`,
+   `completed_with_blockers`, or `completed_eligible`. The CLI recomputes that status from the reports.
+5. Routine fixes are bounded by `reviewPolicy.maxRemediationRounds`.
+6. Open critical findings block approval until remediated. Open high findings block approval unless
+   accepted on the finding (`acceptedBy`, `acceptedAt`, `reason`) and listed in `approvals.md`.
+7. The orchestrator writes `architecture-approval-package.json` and asks the human to approve or reject.
+   Consent is the exact phrase `APPROVE BASELINE <version>` passed as `--attest`. `--approver` is an
+   attested name. The CLI does not authenticate it. There is no `--yes` and no environment bypass.
+8. `approve-baseline` journals `approval-journal.json` and replaces baseline, project state, and
+   `approvals.md` so a crash can be retried without a duplicate audit row. Success is reported only
+   when baseline version and `architectureBaselineVersion` agree. A malformed journal is unrecoverable
+   until a person repairs it. The journal is removed after a consistent approval.
 
 ## Integration
 

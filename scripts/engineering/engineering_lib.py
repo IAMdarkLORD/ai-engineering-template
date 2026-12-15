@@ -21,13 +21,58 @@ PHASE_ORDER = [
     "COMPLETE",
 ]
 
-# Adjacent transitions; skip-forward allowed with --force if target index > current
-VALID_TRANSITIONS: dict[str, set[str]] = {
-    p: {PHASE_ORDER[i + 1]} if i + 1 < len(PHASE_ORDER) else set()
-    for i, p in enumerate(PHASE_ORDER)
+# mandatory: never skipped. conditional: skipped only when the phase is not required
+# for this project, and only with --force plus an explicit reason.
+PHASE_CLASS = {
+    "DISCOVERY": "mandatory",
+    "REQUIREMENTS_DRAFT": "mandatory",
+    "ARCHITECTURE_DRAFT": "mandatory",
+    "INTERNAL_REVIEW": "mandatory",
+    "HUMAN_DECISION_REQUIRED": "conditional",
+    "ARCHITECTURE_APPROVED": "mandatory",
+    "COMPONENT_DESIGN": "conditional",
+    "IMPLEMENTATION": "mandatory",
+    "VERIFICATION": "mandatory",
+    "PRODUCTION_READINESS": "mandatory",
+    "COMPLETE": "mandatory",
 }
-VALID_TRANSITIONS["HUMAN_DECISION_REQUIRED"].add("ARCHITECTURE_DRAFT")
-VALID_TRANSITIONS["INTERNAL_REVIEW"].add("HUMAN_DECISION_REQUIRED")
+
+# Rework loop. Not a forward skip and not a way around approval.
+REWORK_TRANSITIONS = {("HUMAN_DECISION_REQUIRED", "ARCHITECTURE_DRAFT")}
+
+FORBIDDEN_HUMAN_NAMES = frozenset(
+    {
+        "",
+        "ai",
+        "claude",
+        "assistant",
+        "automated",
+        "auto",
+        "orchestrator",
+        "engineering-orchestrator",
+        "system",
+        "agent",
+        "bot",
+    }
+)
+
+
+def validate_human_attestation_name(approver: str | None) -> str | None:
+    """Validate an attested display name. This does not authenticate the person."""
+    if approver is None or not str(approver).strip():
+        return "approver identity is required (human name or account); cannot infer from AI"
+    name = str(approver).strip()
+    if name.lower() in FORBIDDEN_HUMAN_NAMES:
+        return f"approver {name!r} is not authorized for baseline approval"
+    if len(name) < 2:
+        return "approver identity too short"
+    return None
+
+
+def approval_attestation_phrase(version: str, *, decision: str = "approve") -> str:
+    verb = "APPROVE" if decision == "approve" else "REJECT"
+    return f"{verb} BASELINE {version}"
+
 
 DECISION_AUTHORITY = {
     "AUTONOMOUS",
@@ -92,6 +137,27 @@ def validate_project_state(state: dict) -> list[str]:
     for act in state.get("nextActions", []):
         if not act.get("id") or not act.get("description"):
             errors.append("project-state: nextActions entry missing id or description")
+    for skipped in (state.get("lifecycle") or {}).get("skippedPhases") or []:
+        if not isinstance(skipped, dict):
+            errors.append("project-state: skippedPhases entries must be objects")
+            continue
+        phase_name = skipped.get("phase")
+        reason = str(skipped.get("reason") or "").strip()
+        if phase_name not in PHASE_ORDER or not reason:
+            errors.append(
+                "project-state: skippedPhases entries require phase and reason"
+            )
+            continue
+        if PHASE_CLASS.get(phase_name) == "mandatory":
+            errors.append(
+                f"project-state: skippedPhases records mandatory phase {phase_name}"
+            )
+    evidence = state.get("verificationEvidence")
+    if evidence is not None and not isinstance(evidence, dict):
+        errors.append("project-state: verificationEvidence must be an object or null")
+    exemption = state.get("completionExemption")
+    if exemption is not None and not isinstance(exemption, dict):
+        errors.append("project-state: completionExemption must be an object or null")
     return errors
 
 
@@ -235,58 +301,188 @@ def validate_findings(root: Path) -> list[str]:
     return errors
 
 
-def transition_preconditions(root: Path, target: str) -> list[str]:
-    """Mandatory checks --force cannot bypass."""
-    errors: list[str] = []
-    eng = _eng(root)
-    state_path = eng / "project-state.json"
+def _human_decision_stop_required(root: Path) -> bool:
+    state = load_json(_eng(root) / "project-state.json")
+    if state.get("outstandingHumanDecisions"):
+        return True
+    for decision in load_json(_eng(root) / "decisions.json").get("decisions") or []:
+        if decision.get("authority") == "HUMAN_APPROVAL_REQUIRED" and decision.get(
+            "status"
+        ) in ("proposed", None, ""):
+            return True
+    for assumption in (
+        load_json(_eng(root) / "assumptions.json").get("assumptions") or []
+    ):
+        if (
+            assumption.get("humanApprovalRequired")
+            and assumption.get("status") == "open"
+        ):
+            return True
+    return False
+
+
+def _component_design_required(root: Path) -> bool:
+    state = load_json(_eng(root) / "project-state.json")
+    if state.get("componentDesignRequired") is True:
+        return True
     baseline_path = root / "docs" / "architecture" / "baseline" / "baseline.json"
+    if not baseline_path.exists():
+        return False
+    baseline = load_json(baseline_path)
+    scope = (
+        baseline.get("reviewScope")
+        if isinstance(baseline.get("reviewScope"), dict)
+        else {}
+    )
+    return scope.get("exhaustiveLldRequired") is True
+
+
+def _requirements_ready(root: Path, state: dict) -> bool:
+    version = str(state.get("requirementsVersion") or "")
+    if version not in ("", "0.0.0"):
+        return True
+    prd = root / "docs" / "product" / "PRD.md"
+    return prd.is_file() and len(prd.read_text(encoding="utf-8").strip()) >= 80
+
+
+def _approved_baseline_errors(root: Path, *, what: str) -> list[str]:
+    errors: list[str] = []
+    state = load_json(_eng(root) / "project-state.json")
+    baseline_path = root / "docs" / "architecture" / "baseline" / "baseline.json"
+    baseline = load_json(baseline_path) if baseline_path.exists() else {}
+    version = state.get("architectureBaselineVersion")
+    if baseline.get("status") != "approved":
+        errors.append(f"{what} requires baseline.json status approved")
+    if not version:
+        errors.append(f"{what} requires architectureBaselineVersion in project-state")
+    elif baseline.get("version") != version:
+        errors.append(
+            f"{what} requires baseline version {baseline.get('version')!r} "
+            f"to match architectureBaselineVersion {version!r}"
+        )
+    if not str(baseline.get("approvedBy") or "").strip():
+        errors.append(f"{what} requires an attested approvedBy on the baseline")
+    return errors
+
+
+def _verification_evidence_errors(root: Path, state: dict) -> list[str]:
+    evidence = state.get("verificationEvidence")
+    if not isinstance(evidence, dict):
+        return [
+            "PRODUCTION_READINESS requires verificationEvidence "
+            "(missing verification tools or results are not a pass)"
+        ]
+    if evidence.get("status") != "pass":
+        return [
+            "verificationEvidence.status must be pass "
+            f"(got {evidence.get('status')!r}; missing tools are not a pass)"
+        ]
+    command = evidence.get("command")
+    log_path = evidence.get("logPath")
+    if not isinstance(command, str) or not command.strip():
+        return ["verificationEvidence.command is required"]
+    if not isinstance(log_path, str) or not log_path.strip():
+        return ["verificationEvidence.logPath is required"]
+    log = root / log_path
+    if not log.is_file() or not log.read_text(encoding="utf-8").strip():
+        return [
+            f"verificationEvidence.logPath {log_path!r} is missing or empty "
+            "(do not invent a passing result)"
+        ]
+    return []
+
+
+def transition_preconditions(root: Path, target: str) -> list[str]:
+    """Evidence required to enter ``target``. --force cannot bypass these."""
+    errors: list[str] = []
+    state_path = _eng(root) / "project-state.json"
     if not state_path.exists():
         return ["project-state.json missing"]
     state = load_json(state_path)
-    baseline = load_json(baseline_path) if baseline_path.exists() else {}
-    bv = state.get("architectureBaselineVersion")
-    bl_st = baseline.get("status")
+
+    if target == "ARCHITECTURE_DRAFT" and not _requirements_ready(root, state):
+        errors.append(
+            "ARCHITECTURE_DRAFT requires a requirements draft "
+            "(requirementsVersion above 0.0.0 or docs/product/PRD.md)"
+        )
+
+    if target == "INTERNAL_REVIEW":
+        from architecture_review import hld_completeness_errors
+
+        baseline_path = root / "docs" / "architecture" / "baseline" / "baseline.json"
+        baseline = load_json(baseline_path) if baseline_path.exists() else {}
+        errors.extend(hld_completeness_errors(root, baseline))
 
     if target == "ARCHITECTURE_APPROVED":
-        if bl_st != "approved":
+        errors.extend(_approved_baseline_errors(root, what="ARCHITECTURE_APPROVED"))
+        from architecture_review import assess_architecture_review
+
+        assessment = assess_architecture_review(root)
+        if not assessment["eligible"]:
             errors.append(
-                "ARCHITECTURE_APPROVED requires approved baseline "
-                "(run: cli.py approve-baseline --approver <human>)"
-            )
-        if not bv:
-            errors.append(
-                "ARCHITECTURE_APPROVED requires architectureBaselineVersion in project-state"
+                "ARCHITECTURE_APPROVED requires a completed architecture review "
+                "and explicit human approval"
             )
 
     if target == "IMPLEMENTATION":
-        if not bv:
-            errors.append("IMPLEMENTATION requires architectureBaselineVersion")
-        if bl_st != "approved":
-            errors.append("IMPLEMENTATION requires baseline.json status approved")
+        errors.extend(_approved_baseline_errors(root, what="IMPLEMENTATION"))
+        if _component_design_required(root):
+            from lld_validate import discover_lld_files
+
+            if not discover_lld_files(root):
+                errors.append(
+                    "IMPLEMENTATION requires LLD files because the risk profile "
+                    "marks component design as required"
+                )
+
+    if target == "PRODUCTION_READINESS":
+        errors.extend(_approved_baseline_errors(root, what="PRODUCTION_READINESS"))
+        errors.extend(_verification_evidence_errors(root, state))
 
     if target == "COMPLETE":
         exempt = state.get("completionExemption")
         ready = state.get("readinessCriteriaMet") is True
-        phase = state.get("lifecycle", {}).get("phase")
-        if not ready:
-            if not (
-                isinstance(exempt, dict)
-                and exempt.get("authorizedBy")
-                and exempt.get("reason")
-            ):
-                errors.append(
-                    "COMPLETE requires readinessCriteriaMet=true or completionExemption "
-                    "with authorizedBy and reason"
-                )
-        if (
-            phase not in ("PRODUCTION_READINESS", "VERIFICATION", "COMPLETE")
-            and not ready
-        ):
-            if not exempt:
-                errors.append(
-                    "COMPLETE usually follows PRODUCTION_READINESS (or document completionExemption)"
-                )
+        valid_exempt = (
+            isinstance(exempt, dict)
+            and str(exempt.get("reason") or "").strip()
+            and validate_human_attestation_name(exempt.get("authorizedBy")) is None
+        )
+        if not ready and not valid_exempt:
+            errors.append(
+                "COMPLETE requires readinessCriteriaMet=true or completionExemption "
+                "with authorizedBy and reason"
+            )
+        elif ready and not valid_exempt:
+            errors.extend(_verification_evidence_errors(root, state))
+    return errors
+
+
+def validate_lifecycle_evidence(root: Path) -> list[str]:
+    """Reject state that claims a later phase without the evidence that phase requires."""
+    state_path = _eng(root) / "project-state.json"
+    if not state_path.exists():
+        return ["project-state.json missing"]
+    state = load_json(state_path)
+    phase = (state.get("lifecycle") or {}).get("phase")
+    if phase not in PHASE_ORDER:
+        return []
+    errors: list[str] = []
+    index = PHASE_ORDER.index(phase)
+    if index >= PHASE_ORDER.index("ARCHITECTURE_APPROVED"):
+        errors.extend(_approved_baseline_errors(root, what=phase))
+    if phase == "COMPLETE":
+        errors.extend(transition_preconditions(root, "COMPLETE"))
+    elif index >= PHASE_ORDER.index("PRODUCTION_READINESS"):
+        errors.extend(_verification_evidence_errors(root, state))
+    if _component_design_required(root) and index >= PHASE_ORDER.index(
+        "IMPLEMENTATION"
+    ):
+        from lld_validate import discover_lld_files
+
+        if not discover_lld_files(root):
+            errors.append(
+                f"{phase} requires LLD files because component design is required"
+            )
     return errors
 
 
@@ -315,6 +511,12 @@ def validate_all(root: Path, template: Path | None) -> list[str]:
     errors.extend(validate_artifacts(root))
     errors.extend(validate_findings(root))
     errors.extend(validate_baseline(root))
+    errors.extend(validate_lifecycle_evidence(root))
+    from architecture_review import validate_architecture_review_document
+    from lld_validate import validate_lld
+
+    errors.extend(validate_architecture_review_document(root))
+    errors.extend(validate_lld(root, require_files=False))
     if template:
         errors.extend(validate_experience_index(template))
     return errors
@@ -371,27 +573,95 @@ def validate_experience_index(template: Path) -> list[str]:
     return errors
 
 
+def _skip_block_reason(root: Path, phase: str) -> str | None:
+    """Why a conditional phase cannot be skipped, or None if it is optional here."""
+    if PHASE_CLASS.get(phase) == "mandatory":
+        return "mandatory lifecycle phase"
+    if phase == "HUMAN_DECISION_REQUIRED" and _human_decision_stop_required(root):
+        return "outstanding human decisions"
+    if phase == "COMPONENT_DESIGN" and _component_design_required(root):
+        return "risk profile requires component design"
+    if PHASE_CLASS.get(phase) == "conditional":
+        return None
+    return "unclassified lifecycle phase"
+
+
+def plan_phase_transition(
+    root: Path,
+    current: str,
+    target: str,
+    *,
+    force: bool,
+    skip_reason: str = "",
+) -> tuple[str | None, list[dict[str, str]]]:
+    """Return (error, skipped optional phases). Skips are not applied here."""
+    if current not in PHASE_ORDER or target not in PHASE_ORDER:
+        return "unknown phase", []
+    if current == target:
+        return "already in target phase", []
+
+    if (current, target) in REWORK_TRANSITIONS:
+        pre = transition_preconditions(root, target)
+        if pre:
+            return "mandatory preconditions failed: " + "; ".join(pre), []
+        return None, []
+
+    ci, ti = PHASE_ORDER.index(current), PHASE_ORDER.index(target)
+    if ti < ci:
+        return "backward transitions are not allowed", []
+
+    skipped_names = PHASE_ORDER[ci + 1 : ti]
+    blocked: list[str] = []
+    optional: list[str] = []
+    for phase in skipped_names:
+        reason = _skip_block_reason(root, phase)
+        if reason:
+            blocked.append(f"cannot skip {phase} ({reason})")
+        else:
+            optional.append(phase)
+
+    if blocked:
+        return (
+            "mandatory preconditions failed: " + "; ".join(blocked),
+            [],
+        )
+
+    if optional and not force:
+        names = ", ".join(optional)
+        return (
+            f"invalid transition {current} -> {target} "
+            f"(use --force to skip optional phases only: {names})",
+            [],
+        )
+    if optional and not str(skip_reason or "").strip():
+        names = ", ".join(optional)
+        return (
+            f"skipping optional phase(s) {names} requires an explicit --skip-reason",
+            [],
+        )
+
+    pre = transition_preconditions(root, target)
+    if pre:
+        return "mandatory preconditions failed: " + "; ".join(pre), []
+
+    recorded = [
+        {"phase": phase, "reason": str(skip_reason).strip()} for phase in optional
+    ]
+    return None, recorded
+
+
 def validate_phase_transition(
     root: Path,
     current: str,
     target: str,
     *,
     force: bool,
+    skip_reason: str = "",
 ) -> str | None:
-    if current not in PHASE_ORDER or target not in PHASE_ORDER:
-        return "unknown phase"
-    if current == target:
-        return "already in target phase"
-    ci, ti = PHASE_ORDER.index(current), PHASE_ORDER.index(target)
-    if ti < ci:
-        return "backward transitions are not allowed"
-    allowed = target in VALID_TRANSITIONS.get(current, set())
-    if not allowed and not (force and ti > ci):
-        return f"invalid transition {current} -> {target} (use --force to skip optional phases only)"
-    pre = transition_preconditions(root, target)
-    if pre:
-        return "mandatory preconditions failed: " + "; ".join(pre)
-    return None
+    err, _skipped = plan_phase_transition(
+        root, current, target, force=force, skip_reason=skip_reason
+    )
+    return err
 
 
 def _artifact_registry(
@@ -433,49 +703,45 @@ def _artifact_registry(
     return arts, reverse, errors
 
 
+def _transitive_dependents(reverse: dict[str, list[str]], origin: str) -> set[str]:
+    seen: set[str] = set()
+    stack = list(reverse.get(origin, []))
+    while stack:
+        node = stack.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        stack.extend(reverse.get(node, []))
+    return seen
+
+
 def analyze_impact(
     root: Path,
     artifact_id: str,
     *,
     upstream_id: str | None,
 ) -> tuple[list[dict[str, str]], list[str]]:
-    """
-    Analyze downstream impact when ``upstream_id`` (or ``artifact_id``) version changed.
-    Returns (report rows, graph errors e.g. cycles).
+    """Downstream impact of ``upstream_id`` or, when omitted, ``artifact_id``.
+
+    ``--artifact`` is the focus and must be the changed artifact or one of its
+    downstream dependents. Invalid graphs return errors and an empty report so
+    callers cannot treat them as a successful analysis.
     """
     arts, reverse, graph_errors = _artifact_registry(root)
-    if graph_errors:
-        return (
-            [
-                {
-                    "artifactId": artifact_id,
-                    "path": "",
-                    "classification": "REQUIRES_HUMAN_DECISION",
-                    "reason": graph_errors[0],
-                }
-            ],
-            graph_errors,
-        )
-
+    errors = list(graph_errors)
     if artifact_id not in arts:
-        return (
-            [
-                {
-                    "artifactId": artifact_id,
-                    "path": "",
-                    "classification": "REQUIRES_HUMAN_DECISION",
-                    "reason": "unknown artifact",
-                }
-            ],
-            [],
-        )
+        errors.append(f"unknown artifact {artifact_id!r}")
+    if upstream_id is not None and upstream_id not in arts:
+        errors.append(f"unknown upstream artifact {upstream_id!r}")
+    if errors:
+        return [], errors
 
     changed = upstream_id or artifact_id
-    if changed not in arts:
-        return [], [f"upstream artifact {changed!r} not in registry"]
-
-    changed_art = arts[changed]
-    changed_ver = str(changed_art.get("version", ""))
+    descendants = _transitive_dependents(reverse, changed)
+    if artifact_id != changed and artifact_id not in descendants:
+        return [], [
+            f"artifact {artifact_id!r} is not downstream of changed artifact {changed!r}"
+        ]
 
     report: list[dict[str, str]] = []
     seen: set[str] = set()
