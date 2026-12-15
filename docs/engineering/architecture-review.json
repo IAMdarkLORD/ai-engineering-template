@@ -10,5 +10,5 @@
     "openHigh": 0,
     "acceptedHigh": 0
   },
-  "note": "Empty findings.json is not review evidence. Leave status at not_started until independent reviewer reports exist."
+  "note": "Empty findings.json is not review evidence. Leave status at not_started until independent reviewer reports exist. Completed reports use evidenceFormat 2 and sha256 fingerprints. Do not invent hashes for a v2.0.2 path list."
 }

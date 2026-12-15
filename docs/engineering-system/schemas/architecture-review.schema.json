@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ai-engineering-template/architecture-review",
   "title": "Architecture review completion record",
-  "description": "Evidence that independent reviewers ran. An empty findings file or a prose summary is not completion. schemaVersion stays 1. Projects still in DISCOVERY, REQUIREMENTS_DRAFT, or ARCHITECTURE_DRAFT may omit this file; validators then treat the review as not_started.",
+  "description": "Evidence that independent reviewers ran. An empty findings file or a prose summary is not completion. schemaVersion stays 1. Completed reviews use evidenceFormat 2 and content fingerprints. A v2.0.2 path list is not valid evidence. Projects still in DISCOVERY, REQUIREMENTS_DRAFT, or ARCHITECTURE_DRAFT may omit this file; validators then treat the review as not_started. From ARCHITECTURE_APPROVED onward, validate --target all requires a current eligible review even if this file was edited by hand.",
   "type": "object",
   "required": ["schemaVersion", "status", "reviewers"],
   "properties": {
@@ -16,10 +16,19 @@
         "completed_eligible"
       ]
     },
+    "evidenceFormat": { "const": 2 },
     "completedAt": { "type": ["string", "null"] },
     "artifactsReviewed": {
       "type": "array",
-      "items": { "type": "string" }
+      "description": "Empty until a review completes. Completed reviews store {path, sha256} fingerprints, not bare paths.",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
     },
     "reviewers": {
       "type": "array",
@@ -41,6 +50,10 @@
             "enum": ["not_started", "in_progress", "completed", "exempt"]
           },
           "reportPath": { "type": "string" },
+          "exemptionId": {
+            "type": "string",
+            "description": "Id of a record created by attest-review-exemption. A hand-written id is rejected."
+          },
           "exemptionReason": { "type": "string" },
           "exemptedBy": { "type": "string" }
         }

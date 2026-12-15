@@ -78,8 +78,14 @@ artifact dependencies, review findings) and `docs/architecture/baseline/baseline
 ```bash
 python3 scripts/engineering/cli.py validate --project .          # includes every discovered LLD
 python3 scripts/engineering/cli.py validate --project . --target lld
+python3 scripts/engineering/cli.py package-approval --project . \
+  --recommendation "Adopt the reviewed baseline."
 python3 scripts/engineering/cli.py approve-baseline --project . \
   --approver "<attested human name>" --attest "APPROVE BASELINE 1.0.0"
+python3 scripts/engineering/cli.py attest-review-exemption --project . \
+  --reviewer security-reviewer --approver "<attested human name>" \
+  --reason "This slice has no authentication or sensitive data." \
+  --attest "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0"
 python3 scripts/engineering/cli.py transition --project . --to IMPLEMENTATION \
   --force --skip-reason "No high-risk component needs an LLD yet"
 python3 scripts/engineering/cli.py impact --project . --artifact HLD --upstream PRD --dry-run
@@ -90,7 +96,11 @@ python3 scripts/engineering/cli.py impact --project . --artifact HLD --upstream 
 `--force` skips only inactive conditional phases (`HUMAN_DECISION_REQUIRED` when nothing is waiting,
 `COMPONENT_DESIGN` when the risk profile does not require it) and needs `--skip-reason`.
 Baseline approval records attestation, not authenticated identity. The CLI will not treat silence,
-a recommendation, or `--yes` as consent. An interrupted approval is resumed from `approval-journal.json`.
+a recommendation, or `--yes` as consent. Reviewer reports store SHA-256 fingerprints of the files
+they reviewed. Changing those files makes the review and the approval package stale.
+`validate --target all` rejects a later lifecycle phase that claims approval without that current
+evidence, including after a hand edit of `project-state.json`. An interrupted approval is resumed
+from `approval-journal.json` only when the architecture snapshot is unchanged.
 
 ## Template versioning and sync
 - `TEMPLATE_VERSION` (SemVer) + `CHANGELOG.md`; each project records its version and per-file hashes

@@ -26,7 +26,8 @@ This file holds what is specific to **this** project. Keep it short (< ~100 line
 | Hook self-tests | `python3 scripts/claude-hooks/tests/test_hooks.py` |
 | Engineering state validate | `python3 scripts/engineering/cli.py validate --project .` |
 | LLD vs baseline check | `python3 scripts/engineering/cli.py validate --project . --target lld` |
-| Freeze architecture baseline | `python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human>"` |
+| Freeze architecture baseline | `python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human>" --attest "APPROVE BASELINE <version>"` |
+| Attest a reviewer exemption | `python3 scripts/engineering/cli.py attest-review-exemption --project . --reviewer <name> --approver "<human>" --reason "<why>" --attest "EXEMPT REVIEWER <name> FOR BASELINE <version>"` |
 <!-- Add run/build/dev-server commands once the stack exists. -->
 
 ## Workflow for this project

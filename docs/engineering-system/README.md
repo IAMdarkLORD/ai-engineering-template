@@ -93,14 +93,53 @@ dependents when `--upstream` is set.
 Records in `global/experience/` with `validationStatus`: `PROPOSED` | `VERIFIED` | `PROJECT_SPECIFIC` |
 `REJECTED`. Promotion to `VERIFIED` requires evidence — never auto-promote AI-generated text.
 
+## Content fingerprints (v2.0.3)
+
+Reviewer reports use `evidenceFormat` 2. `schemaVersion` stays 1. Each `artifactsReviewed` entry is
+`{path, sha256}`. The CLI recomputes the digest and rejects a mismatch. It does not rewrite the report.
+
+| Input | Digest |
+|---|---|
+| `baseline.json` | Canonical JSON of every field except `status`, `approvedAt`, `approvedBy`, `approvalId`, and `approvalAttestation` |
+| Other JSON | Canonical JSON (`sort_keys`, no insignificant whitespace) |
+| Markdown and other files | Raw bytes |
+
+Paths must be project-relative. Absolute paths, `..`, and symlinks that resolve outside the project
+are rejected. A missing file is a stale review.
+
+The approval package's `architectureSnapshotSha256` covers that baseline design projection, the HLD,
+reviewed architecture artifacts, ADRs and `deployment.md` / `capacity.md` / `failure-analysis.md` /
+`cost.md` when those files exist, `findings.json`, `decisions.json`, `assumptions.json`,
+`architecture-review.json`, reviewer reports, and `review-exemptions.json` when it exists. It does
+not cover the package file, `approvals.md`, `approval-journal.json`, project-state operational
+fields, or baseline approval metadata. LLD files are included only when a reviewer listed them.
+
+A v2.0.2 report that lists paths only must be re-reviewed. Do not invent hashes. After a content
+change, set the baseline back to draft, bump `version`, re-run the affected reviewers, run
+`package-approval`, and attest the new version. `validate --target all` fails closed from
+`ARCHITECTURE_APPROVED` through `COMPLETE` when this evidence is missing or stale. That check
+catches a hand-edited `project-state.json`. It does not make such an edit impossible.
+
+Reviewer exemptions use `attest-review-exemption`. The record stores the attested name, the exact
+phrase, `identityAuthentication: not_performed`, the baseline version, the design fingerprint, the
+HLD fingerprint, and an applicability-scope digest of the baseline design, HLD, ADRs, and the
+optional architecture documents. Reviewer reports are not part of that digest, so completing the
+other reviews does not invalidate the exemption. The architecture reviewer cannot be exempted. A
+reviewer the scope does not require does not need an exemption. Structured `reviewScope` flags
+force a reviewer on. Keyword checks over the baseline, HLD, and ADRs still apply, so `false` does
+not hide a real concern.
+
 ## Review / remediation lifecycle
 
-1. Orchestrator selects reviewers from the baseline: architecture always; database when ownership or
-   persistence is declared; security when auth or sensitive data is in the design content; performance
-   when NFRs or hot paths are in scope. `reviewScope` can force a reviewer. Exemptions need a human
-   `exemptedBy` and a reason. Architecture review cannot be exempted.
+1. Orchestrator selects reviewers from the baseline and the architecture documents: architecture
+   always; database when ownership, persistence, or a database is declared; security when auth or
+   sensitive data is in the design content; performance when NFRs or hot paths are in scope.
+   `reviewScope` true forces a reviewer. False does not suppress a content hit. Architecture review
+   cannot be exempted. Other exemptions require `attest-review-exemption`.
 2. Each reviewer writes `docs/engineering/reviews/<reviewer>.json` (`method` must be
-   `independent-reviewer-agent`). A prose summary does not complete the review.
+   `independent-reviewer-agent`, `evidenceFormat` 2, fingerprints recomputed from the files).
+   A prose summary does not complete the review. Fixture reports in unit tests are not proof an
+   independent agent ran.
 3. Findings land in `docs/engineering/findings.json`. Empty findings are not proof a review ran.
 4. `docs/engineering/architecture-review.json` records status `not_started`, `in_progress`,
    `completed_with_blockers`, or `completed_eligible`. The CLI recomputes that status from the reports.
@@ -110,10 +149,12 @@ Records in `global/experience/` with `validationStatus`: `PROPOSED` | `VERIFIED`
 7. The orchestrator writes `architecture-approval-package.json` and asks the human to approve or reject.
    Consent is the exact phrase `APPROVE BASELINE <version>` passed as `--attest`. `--approver` is an
    attested name. The CLI does not authenticate it. There is no `--yes` and no environment bypass.
-8. `approve-baseline` journals `approval-journal.json` and replaces baseline, project state, and
-   `approvals.md` so a crash can be retried without a duplicate audit row. Success is reported only
-   when baseline version and `architectureBaselineVersion` agree. A malformed journal is unrecoverable
-   until a person repairs it. The journal is removed after a consistent approval.
+8. `approve-baseline` journals `approval-journal.json`, including `architectureSnapshotSha256`, and
+   replaces baseline, project state, and `approvals.md` so a crash can be retried without a duplicate
+   audit row. Success is reported only when the baseline version, `architectureBaselineVersion`, and
+   the current architecture snapshot agree. A changed snapshot cannot be approved from an older
+   journal. A malformed journal is unrecoverable until a person repairs it. The journal is removed
+   after a consistent approval. Recovery does not change the architecture-design digest.
 
 ## Integration
 

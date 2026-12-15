@@ -78,11 +78,16 @@ approval stops for each artifact.
     consequences, revisit trigger.
 15. **Independent review.** Invoke the `architecture-reviewer` agent (and `database-reviewer`,
     `security-reviewer`, `performance-reviewer` where relevant) on the produced documents. Record
-    findings and resolutions. Prefer `/engineering-orchestrator` for a **single consolidated approval
-    package** after bounded remediation instead of multiple conversational gates.
+    findings and resolutions. Set `reviewScope` on the baseline (`persistence`,
+    `authenticationOrSensitiveData`, `performanceSensitive`, `exhaustiveLldRequired`). A true flag
+    requires that reviewer. A false flag does not hide the same concern in the HLD or an ADR.
+    Prefer `/engineering-orchestrator` for a **single consolidated approval package** after bounded
+    remediation instead of multiple conversational gates.
 16. **Architecture baseline.** Maintain `docs/architecture/baseline/baseline.json` (component IDs, data
-    ownership, interfaces). HLD/LLD reference baseline version; material deviations require ADR + impact
-    analysis (`python3 scripts/engineering/cli.py impact`).
+    ownership, interfaces, constraints, `reviewScope`). Reviewer reports store SHA-256 fingerprints.
+    The baseline fingerprint covers design fields and excludes approval metadata. HLD/LLD reference
+    baseline version; material deviations require ADR + impact analysis
+    (`python3 scripts/engineering/cli.py impact`) and a new review of the changed artifacts.
 
 ## Deliverables
 `docs/architecture/`: `baseline/baseline.json`, `hld.md`, `lld-<component>.md`, `capacity.md`,

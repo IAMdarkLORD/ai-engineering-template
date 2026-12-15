@@ -29,6 +29,7 @@
       "properties": {
         "phase": {
           "type": "string",
+          "description": "From ARCHITECTURE_APPROVED through COMPLETE, validate --target all requires current architecture-review evidence, a matching approval snapshot, and an audit row. Editing this field by hand does not create that evidence. DISCOVERY, REQUIREMENTS_DRAFT, and ARCHITECTURE_DRAFT may omit it.",
           "enum": [
             "DISCOVERY",
             "REQUIREMENTS_DRAFT",

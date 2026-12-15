@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ai-engineering-template/reviewer-report",
   "title": "Independent reviewer completion report",
-  "description": "Written only after the named reviewer agent returns. A generated summary with method other than independent-reviewer-agent does not complete the review.",
+  "description": "Written only after the named reviewer agent returns. schemaVersion stays 1. evidenceFormat 2 requires a recomputed sha256 for every reviewed artifact. A v2.0.2 path list is not valid evidence. A generated summary does not complete the review, and a stored hash is accepted only when it matches the current file.",
   "type": "object",
   "required": [
     "schemaVersion",
+    "evidenceFormat",
     "reviewer",
     "status",
     "completedAt",
@@ -16,6 +17,7 @@
   ],
   "properties": {
     "schemaVersion": { "const": 1 },
+    "evidenceFormat": { "const": 2 },
     "reviewer": { "type": "string" },
     "status": { "const": "completed" },
     "completedAt": { "type": "string", "minLength": 1 },
@@ -24,7 +26,22 @@
     "artifactsReviewed": {
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string" }
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project-relative path. Absolute paths and path traversal are rejected."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the reviewed content. baseline.json uses the architecture-design projection, other JSON uses canonical JSON, and other files use raw bytes."
+          }
+        }
+      }
     },
     "findingIds": {
       "type": "array",

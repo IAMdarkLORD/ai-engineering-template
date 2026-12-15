@@ -2,11 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ai-engineering-template/architecture-approval-package",
   "title": "Consolidated architecture approval package",
-  "description": "The orchestrator writes this file and asks the human to approve or reject it. The file is not itself consent. Consent is the exact attestation phrase passed to approve-baseline.",
+  "description": "The orchestrator writes this file and asks the human to approve or reject it. The file is not itself consent. Consent is the exact attestation phrase passed to approve-baseline. architectureSnapshotSha256 binds the package to the reviewed architecture. The package does not hash itself, approvals.md, the approval journal, or baseline approval metadata.",
   "type": "object",
   "required": [
     "schemaVersion",
+    "evidenceFormat",
     "baselineVersion",
+    "architectureSnapshotSha256",
+    "snapshot",
     "recommendation",
     "reviewStatus",
     "outstandingDecisions",
@@ -14,7 +17,45 @@
   ],
   "properties": {
     "schemaVersion": { "const": 1 },
+    "evidenceFormat": { "const": 2 },
     "baselineVersion": { "type": "string" },
+    "architectureSnapshotSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "snapshot": {
+      "type": "object",
+      "required": ["evidenceFormat", "baselineDesignSha256", "artifacts", "records"],
+      "properties": {
+        "evidenceFormat": { "const": 2 },
+        "baselineDesignSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        }
+      }
+    },
     "recommendation": { "type": "string", "minLength": 15 },
     "reviewStatus": { "const": "completed_eligible" },
     "outstandingDecisions": {

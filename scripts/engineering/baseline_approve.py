@@ -18,11 +18,13 @@ from architecture_review import (
     APPROVAL_PHASES,
     PACKAGE_REL,
     approval_package_errors,
+    architecture_snapshot,
     assess_architecture_review,
 )
 from engineering_lib import (
     approval_attestation_phrase,
     load_json,
+    render_approvals_document,
     validate_baseline,
     validate_findings,
     validate_human_attestation_name,
@@ -41,6 +43,7 @@ _JOURNAL_KEYS = (
     "schemaVersion",
     "approvalId",
     "approver",
+    "architectureSnapshotSha256",
     "baselineBefore",
     "baselineAfter",
     "stateBefore",
@@ -181,7 +184,16 @@ def _approval_consistent(root: Path) -> bool:
     if state.get("architectureBaselineVersion") != version:
         return False
     approvals = _read_text(_approvals_path(root)) or ""
-    return str(approval_id) in approvals
+    if str(approval_id) not in approvals:
+        return False
+    attestation = baseline.get("approvalAttestation")
+    if not isinstance(attestation, dict):
+        return False
+    recorded = attestation.get("architectureSnapshotSha256")
+    digest, _manifest, snap_errors = architecture_snapshot(root)
+    if snap_errors or not digest or recorded != digest:
+        return False
+    return f"snapshot={digest}" in approvals
 
 
 def _load_journal(path: Path) -> tuple[dict | None, str | None]:
@@ -234,22 +246,6 @@ def _apply_journal(
     return None
 
 
-def _approvals_document(before: str | None, row: str) -> str:
-    if before is None:
-        return (
-            "# Engineering approvals\n\n"
-            "Human attestation is not identity authentication. "
-            "The CLI records the attested name and the exact confirmation phrase "
-            "the operator supplied. It does not prove who typed it.\n\n"
-            "| Date (UTC) | ID | Scope | Approver | Notes |\n"
-            "|---|---|---|---|---|\n" + row
-        )
-    text = before if before.endswith("\n") else before + "\n"
-    if row.strip() in text:
-        return text
-    return text + row
-
-
 def _state_after_approval(
     state: dict, *, version: str, approver: str, approval_id: str, now: str
 ) -> dict:
@@ -271,7 +267,7 @@ def _state_after_approval(
 
 
 def _baseline_after_approval(
-    baseline: dict, *, approver: str, approval_id: str, now: str
+    baseline: dict, *, approver: str, approval_id: str, now: str, snapshot: str
 ) -> dict:
     updated = json.loads(json.dumps(baseline))
     updated["status"] = "approved"
@@ -282,16 +278,29 @@ def _baseline_after_approval(
         "approverAttestedName": approver,
         "identityAuthentication": "not_performed",
         "confirmation": "explicit_attestation_phrase",
+        "architectureSnapshotSha256": snapshot,
         "note": ATTESTATION_NOTE,
     }
     return updated
 
 
-def _approval_row(now: str, approval_id: str, version: str, approver: str) -> str:
+def _approval_row(
+    now: str, approval_id: str, version: str, approver: str, snapshot: str
+) -> str:
     return (
         f"| {now} | {approval_id} | architecture baseline {version} | "
-        f"{approver} | attested via approve-baseline; identity not authenticated |\n"
+        f"{approver} | attested via approve-baseline; identity not authenticated; "
+        f"snapshot={snapshot} |\n"
     )
+
+
+def _current_snapshot(root: Path) -> tuple[str | None, str | None]:
+    digest, _manifest, errors = architecture_snapshot(root)
+    if errors or not digest:
+        return None, "approval prerequisites not met:\n  - " + "\n  - ".join(
+            errors or ["architecture snapshot could not be computed"]
+        )
+    return digest, None
 
 
 def _commit(
@@ -325,6 +334,15 @@ def _resume(
             False,
         )
     version = str(journal["baselineAfter"].get("version") or "")
+    digest, snap_err = _current_snapshot(root)
+    recorded = journal.get("architectureSnapshotSha256")
+    if snap_err or digest != recorded:
+        return (
+            False,
+            "unrecoverable: approval journal architecture snapshot does not match "
+            "the current architecture; refusing to approve changed content",
+            False,
+        )
     expected = approval_attestation_phrase(version)
     if attest is not None and attest != expected:
         return (
@@ -373,7 +391,7 @@ def _reject_baseline(
     if before and rejection_id in before:
         text = before
     else:
-        text = _approvals_document(before, row)
+        text = render_approvals_document(before, row)
     atomic_write_text(approvals, text)
     state = load_json(_state_path(root))
     state["lastCompletedOperation"] = {
@@ -471,17 +489,37 @@ def approve_baseline(
                 "approval prerequisites not met:\n  - " + "\n  - ".join(blockers),
                 False,
             )
+        snapshot, snap_err = _current_snapshot(root)
+        if snap_err or not snapshot:
+            return (
+                False,
+                snap_err or "architecture snapshot could not be computed",
+                False,
+            )
         now = str(
             baseline.get("approvedAt")
             or datetime.now(timezone.utc).isoformat(timespec="seconds")
         )
         approval_id = str(baseline.get("approvalId") or f"BASELINE-APPROVAL-{version}")
+        recorded = (baseline.get("approvalAttestation") or {}).get(
+            "architectureSnapshotSha256"
+        )
+        if recorded != snapshot:
+            return (
+                False,
+                "baseline approval is bound to a different architecture snapshot. "
+                "Set status back to draft, bump the baseline version, re-review, "
+                "regenerate the approval package, and attest the new version. "
+                "This command will not rebind an existing approval or refresh fingerprints.",
+                False,
+            )
         approvals_before = _read_text(_approvals_path(root))
-        row = _approval_row(now, approval_id, version, approver)
+        row = _approval_row(now, approval_id, version, approver, snapshot)
         journal = {
             "schemaVersion": 1,
             "approvalId": approval_id,
             "approver": approver,
+            "architectureSnapshotSha256": snapshot,
             "baselineBefore": baseline,
             "baselineAfter": baseline,
             "stateBefore": state,
@@ -493,7 +531,7 @@ def approve_baseline(
                 now=now,
             ),
             "approvalsBefore": approvals_before,
-            "approvalsAfter": _approvals_document(approvals_before, row),
+            "approvalsAfter": render_approvals_document(approvals_before, row),
         }
         return _commit(root, journal, interrupt_after=None)
 
@@ -521,23 +559,41 @@ def approve_baseline(
             False,
         )
 
+    snapshot, snap_err = _current_snapshot(root)
+    if snap_err or not snapshot:
+        return False, snap_err or "architecture snapshot could not be computed", False
+    package_path = root / PACKAGE_REL
+    package = load_json(package_path)
+    if package.get("architectureSnapshotSha256") != snapshot:
+        return (
+            False,
+            "approval package snapshot does not match the current architecture. "
+            "Regenerate the package. The CLI will not refresh reviewer fingerprints.",
+            False,
+        )
+
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     approval_id = f"BASELINE-APPROVAL-{version}"
     approvals_before = _read_text(_approvals_path(root))
-    row = _approval_row(now, approval_id, version, approver)
+    row = _approval_row(now, approval_id, version, approver, snapshot)
     journal = {
         "schemaVersion": 1,
         "approvalId": approval_id,
         "approver": approver,
+        "architectureSnapshotSha256": snapshot,
         "baselineBefore": baseline,
         "baselineAfter": _baseline_after_approval(
-            baseline, approver=approver, approval_id=approval_id, now=now
+            baseline,
+            approver=approver,
+            approval_id=approval_id,
+            now=now,
+            snapshot=snapshot,
         ),
         "stateBefore": state,
         "stateAfter": _state_after_approval(
             state, version=version, approver=approver, approval_id=approval_id, now=now
         ),
         "approvalsBefore": approvals_before,
-        "approvalsAfter": _approvals_document(approvals_before, row),
+        "approvalsAfter": render_approvals_document(approvals_before, row),
     }
     return _commit(root, journal, interrupt_after=_interrupt_after)

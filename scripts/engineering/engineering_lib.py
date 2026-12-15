@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -72,6 +73,147 @@ def validate_human_attestation_name(approver: str | None) -> str | None:
 def approval_attestation_phrase(version: str, *, decision: str = "approve") -> str:
     verb = "APPROVE" if decision == "approve" else "REJECT"
     return f"{verb} BASELINE {version}"
+
+
+def exemption_attestation_phrase(reviewer: str, version: str) -> str:
+    return f"EXEMPT REVIEWER {reviewer} FOR BASELINE {version}"
+
+
+# Phases that claim an approved architecture. Evidence is required here even if
+# project-state.json was edited by hand. Earlier phases may omit the review.
+APPROVED_EVIDENCE_PHASES = (
+    "ARCHITECTURE_APPROVED",
+    "COMPONENT_DESIGN",
+    "IMPLEMENTATION",
+    "VERIFICATION",
+    "PRODUCTION_READINESS",
+    "COMPLETE",
+)
+
+# Fields written by approve-baseline. They are approval metadata, not architecture
+# design. Every other baseline field is design-bearing and is part of the
+# architecture-design fingerprint, including fields added after v2.0.2.
+APPROVAL_METADATA_FIELDS = frozenset(
+    {
+        "status",
+        "approvedAt",
+        "approvedBy",
+        "approvalId",
+        "approvalAttestation",
+    }
+)
+
+BASELINE_REL = "docs/architecture/baseline/baseline.json"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def canonical_json(data: object) -> str:
+    """Deterministic JSON. Key order and insignificant whitespace do not affect the digest."""
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def baseline_design_projection(baseline: dict) -> dict:
+    """Architecture content of baseline.json, without approval-state metadata.
+
+    Unknown keys are kept. Only ``APPROVAL_METADATA_FIELDS`` are removed, so a new
+    design field changes the fingerprint and approving the baseline does not.
+    """
+    if not isinstance(baseline, dict):
+        return {}
+    return {
+        key: value
+        for key, value in baseline.items()
+        if key not in APPROVAL_METADATA_FIELDS
+    }
+
+
+def baseline_design_sha256(baseline: dict) -> str:
+    return sha256_hex(
+        canonical_json(baseline_design_projection(baseline)).encode("utf-8")
+    )
+
+
+def _within_root(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (ValueError, OSError):
+        return False
+    return True
+
+
+def safe_project_path(root: Path, rel: str) -> tuple[Path | None, str | None]:
+    """Resolve a reviewer-supplied path. Rejects absolute paths, traversal, and escaping symlinks."""
+    if not isinstance(rel, str) or not rel.strip():
+        return None, "artifact path is empty"
+    rel = rel.strip()
+    if rel.startswith(("/", "~")) or "\\" in rel:
+        return None, f"absolute or unsupported path rejected: {rel}"
+    parts = Path(rel).parts
+    if ".." in parts or Path(rel).is_absolute():
+        return None, f"path traversal rejected: {rel}"
+    candidate = root / rel
+    if candidate.is_symlink():
+        try:
+            resolved = candidate.resolve()
+        except OSError as exc:
+            return None, f"symlink cannot be resolved for {rel} ({exc})"
+        if not _within_root(resolved, root):
+            return None, f"symlink escapes the project root: {rel}"
+    if not candidate.exists():
+        return None, f"reviewed artifact missing at {rel}"
+    if not candidate.is_file():
+        return None, f"reviewed artifact is not a file: {rel}"
+    if not _within_root(candidate, root):
+        return None, f"path escapes the project root: {rel}"
+    return candidate, None
+
+
+def fingerprint_path(root: Path, rel: str) -> tuple[str | None, str | None]:
+    """SHA-256 of the artifact a reviewer actually assessed.
+
+    ``baseline.json`` uses the architecture-design projection so approval metadata
+    can change without invalidating the review. Other JSON files use canonical JSON.
+    Markdown and other files use raw bytes. The stored digest is never trusted on
+    its own; callers recompute this value.
+    """
+    path, err = safe_project_path(root, rel)
+    if err or path is None:
+        return None, err or f"reviewed artifact missing at {rel}"
+    normalized = rel.strip().replace("\\", "/")
+    try:
+        if normalized == BASELINE_REL:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None, f"{rel} must be a JSON object"
+            return baseline_design_sha256(data), None
+        if normalized.endswith(".json"):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return sha256_hex(canonical_json(data).encode("utf-8")), None
+        return sha256_hex(path.read_bytes()), None
+    except json.JSONDecodeError as exc:
+        return None, f"{rel} is malformed JSON ({exc})"
+    except OSError as exc:
+        return None, f"{rel} cannot be read ({exc})"
+
+
+def render_approvals_document(before: str | None, row: str) -> str:
+    if before is None:
+        return (
+            "# Engineering approvals\n\n"
+            "Human attestation is not identity authentication. "
+            "The CLI records the attested name and the exact confirmation phrase "
+            "the operator supplied. It does not prove who typed it.\n\n"
+            "| Date (UTC) | ID | Scope | Approver | Notes |\n"
+            "|---|---|---|---|---|\n" + row
+        )
+    text = before if before.endswith("\n") else before + "\n"
+    if row.strip() in text:
+        return text
+    return text + row
 
 
 DECISION_AUTHORITY = {
@@ -413,30 +555,21 @@ def transition_preconditions(root: Path, target: str) -> list[str]:
         baseline = load_json(baseline_path) if baseline_path.exists() else {}
         errors.extend(hld_completeness_errors(root, baseline))
 
-    if target == "ARCHITECTURE_APPROVED":
-        errors.extend(_approved_baseline_errors(root, what="ARCHITECTURE_APPROVED"))
-        from architecture_review import assess_architecture_review
+    if target in APPROVED_EVIDENCE_PHASES:
+        from architecture_review import validate_approved_architecture_evidence
 
-        assessment = assess_architecture_review(root)
-        if not assessment["eligible"]:
+        errors.extend(validate_approved_architecture_evidence(root))
+
+    if target == "IMPLEMENTATION" and _component_design_required(root):
+        from lld_validate import discover_lld_files
+
+        if not discover_lld_files(root):
             errors.append(
-                "ARCHITECTURE_APPROVED requires a completed architecture review "
-                "and explicit human approval"
+                "IMPLEMENTATION requires LLD files because the risk profile "
+                "marks component design as required"
             )
 
-    if target == "IMPLEMENTATION":
-        errors.extend(_approved_baseline_errors(root, what="IMPLEMENTATION"))
-        if _component_design_required(root):
-            from lld_validate import discover_lld_files
-
-            if not discover_lld_files(root):
-                errors.append(
-                    "IMPLEMENTATION requires LLD files because the risk profile "
-                    "marks component design as required"
-                )
-
     if target == "PRODUCTION_READINESS":
-        errors.extend(_approved_baseline_errors(root, what="PRODUCTION_READINESS"))
         errors.extend(_verification_evidence_errors(root, state))
 
     if target == "COMPLETE":
@@ -468,12 +601,17 @@ def validate_lifecycle_evidence(root: Path) -> list[str]:
         return []
     errors: list[str] = []
     index = PHASE_ORDER.index(phase)
-    if index >= PHASE_ORDER.index("ARCHITECTURE_APPROVED"):
-        errors.extend(_approved_baseline_errors(root, what=phase))
+    # COMPLETE's transition preconditions include the architecture-evidence check.
+    # Other approved phases are checked here so a hand-edited project-state.json
+    # cannot claim implementation or production readiness without current evidence.
     if phase == "COMPLETE":
         errors.extend(transition_preconditions(root, "COMPLETE"))
-    elif index >= PHASE_ORDER.index("PRODUCTION_READINESS"):
-        errors.extend(_verification_evidence_errors(root, state))
+    elif phase in APPROVED_EVIDENCE_PHASES:
+        from architecture_review import validate_approved_architecture_evidence
+
+        errors.extend(validate_approved_architecture_evidence(root))
+        if index >= PHASE_ORDER.index("PRODUCTION_READINESS"):
+            errors.extend(_verification_evidence_errors(root, state))
     if _component_design_required(root) and index >= PHASE_ORDER.index(
         "IMPLEMENTATION"
     ):

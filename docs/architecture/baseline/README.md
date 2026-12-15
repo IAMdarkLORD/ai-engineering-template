@@ -28,7 +28,11 @@ python3 scripts/engineering/cli.py approve-baseline --project . \
 
 Rejection uses `--decision reject --attest "REJECT BASELINE 1.0.0"`.
 
-- The CLI records `approvedBy`, `approvedAt`, `approvalId`, and `approvalAttestation.identityAuthentication = not_performed`.
+- The CLI records `approvedBy`, `approvedAt`, `approvalId`, and `approvalAttestation`.
+  `identityAuthentication` is `not_performed`. `architectureSnapshotSha256` is the digest of the
+  architecture that was reviewed. Approval metadata (`status`, `approvedAt`, `approvedBy`,
+  `approvalId`, `approvalAttestation`) is excluded from that digest so the act of approving does
+  not invalidate the review. Every other baseline field, including new design fields, is included.
 - It rejects AI and automation names.
 - Approval is refused from `DISCOVERY`, `REQUIREMENTS_DRAFT`, and an unreviewed `ARCHITECTURE_DRAFT`.
 - A completed architecture review (`docs/engineering/architecture-review.json` plus reviewer report files) is required. An empty `findings.json` is not that review.

@@ -6,6 +6,8 @@ Standard library only.
   validate          --project DIR [--target all|state|decisions|artifacts|baseline|findings|lld]
   transition        --project DIR --to PHASE [--force --skip-reason TEXT]
   approve-baseline  --project DIR --approver ATTESTED_NAME --attest "APPROVE BASELINE <version>"
+  attest-review-exemption --project DIR --reviewer NAME --approver NAME --reason TEXT --attest "EXEMPT REVIEWER <reviewer> FOR BASELINE <version>"
+  package-approval  --project DIR --recommendation TEXT
   impact            --project DIR --artifact ARTIFACT_ID [--upstream ARTIFACT_ID] [--dry-run]
   experience        --tags tag1,tag2
 
@@ -23,6 +25,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from architecture_review import (  # noqa: E402
+    PACKAGE_REL,
+    assess_architecture_review,
+    attest_review_exemption,
+    build_approval_package,
+)
 from baseline_approve import approve_baseline  # noqa: E402
 from engineering_lib import (  # noqa: E402
     PHASE_ORDER,
@@ -153,6 +161,49 @@ def cmd_approve_baseline(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_attest_exemption(args: argparse.Namespace) -> int:
+    root = _project_root(args.project)
+    ok, message, _dup = attest_review_exemption(
+        root,
+        reviewer=args.reviewer,
+        approver=args.approver,
+        reason=args.reason,
+        attest=args.attest,
+    )
+    if ok:
+        print(message)
+        return 0
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
+def cmd_package_approval(args: argparse.Namespace) -> int:
+    root = _project_root(args.project)
+    recommendation = args.recommendation.strip()
+    if len(recommendation) < 15:
+        print("error: recommendation must describe the architecture", file=sys.stderr)
+        return 1
+    assessment = assess_architecture_review(root)
+    if not assessment["eligible"]:
+        print(
+            "error: cannot write an approval package until the review is eligible:\n  - "
+            + "\n  - ".join(assessment["errors"]),
+            file=sys.stderr,
+        )
+        return 1
+    package, errors = build_approval_package(root, recommendation=recommendation)
+    if errors or package is None:
+        print(
+            "error: architecture snapshot could not be computed:\n  - "
+            + "\n  - ".join(errors),
+            file=sys.stderr,
+        )
+        return 1
+    atomic_write_json(root / PACKAGE_REL, package)
+    print(f"approval package written snapshot={package['architectureSnapshotSha256']}")
+    return 0
+
+
 def cmd_impact(args: argparse.Namespace) -> int:
     root = _project_root(args.project)
     report, graph_errors = analyze_impact(
@@ -266,6 +317,35 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
 
+    p = sub.add_parser("attest-review-exemption")
+    p.add_argument("--project", required=True)
+    p.add_argument("--reviewer", required=True)
+    p.add_argument(
+        "--approver",
+        required=True,
+        help=(
+            "Attested human name. Not an authenticated identity. "
+            "AI and automation names are rejected."
+        ),
+    )
+    p.add_argument("--reason", required=True)
+    p.add_argument(
+        "--attest",
+        default=None,
+        help=(
+            "Exact phrase: 'EXEMPT REVIEWER <reviewer> FOR BASELINE <version>'. "
+            "There is no --yes flag and no environment-variable bypass."
+        ),
+    )
+
+    p = sub.add_parser("package-approval")
+    p.add_argument("--project", required=True)
+    p.add_argument(
+        "--recommendation",
+        required=True,
+        help="Human-readable recommendation stored in the package. Not consent.",
+    )
+
     p = sub.add_parser("impact")
     p.add_argument("--project", required=True)
     p.add_argument("--artifact", required=True)
@@ -285,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
         "validate": cmd_validate,
         "transition": cmd_transition,
         "approve-baseline": cmd_approve_baseline,
+        "attest-review-exemption": cmd_attest_exemption,
+        "package-approval": cmd_package_approval,
         "impact": cmd_impact,
         "experience": cmd_experience,
     }[args.cmd](args)

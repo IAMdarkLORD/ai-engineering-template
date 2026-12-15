@@ -15,11 +15,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts" / "engineering"))
 
-from architecture_review import summarize_findings  # noqa: E402
+from architecture_review import (  # noqa: E402
+    applicable_reviewers,
+    build_approval_package,
+    summarize_findings,
+)
 from baseline_approve import approve_baseline  # noqa: E402
 from cli import main  # noqa: E402
 from engineering_lib import (  # noqa: E402
     analyze_impact,
+    baseline_design_sha256,
+    fingerprint_path,
     validate_all,
     validate_experience_index,
     validate_phase_transition,
@@ -68,14 +74,29 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def _fingerprints(tmp: Path, paths: list[str]) -> list[dict[str, str]]:
+    rows = []
+    for rel in paths:
+        digest, err = fingerprint_path(tmp, rel)
+        if err or not digest:
+            raise AssertionError(err or f"no fingerprint for {rel}")
+        rows.append({"path": rel, "sha256": digest})
+    return rows
+
+
 def _install_completed_review(
     tmp: Path,
     *,
     findings: list | None = None,
     outstanding: list | None = None,
     phase: str = "INTERNAL_REVIEW",
+    reviewers: tuple[str, ...] = ("architecture-reviewer", "database-reviewer"),
 ) -> None:
-    """Review package whose evidence can satisfy baseline approval."""
+    """Review package whose evidence can satisfy baseline approval.
+
+    Reports are test fixtures. They record content fingerprints. They are not
+    proof that an independent reviewer agent executed.
+    """
     findings = findings or []
     outstanding = outstanding or []
     hld = (
@@ -107,12 +128,14 @@ def _install_completed_review(
         _write_json(reg_path, reg)
 
     finding_ids = [item["findingId"] for item in findings if item.get("findingId")]
-    reviewed = [HLD_REL, BASELINE_REL]
-    for reviewer in ("architecture-reviewer", "database-reviewer"):
+    reviewed = _fingerprints(tmp, [HLD_REL, BASELINE_REL])
+    reviewer_entries = []
+    for reviewer in reviewers:
         _write_json(
             tmp / "docs/engineering/reviews" / f"{reviewer}.json",
             {
                 "schemaVersion": 1,
+                "evidenceFormat": 2,
                 "reviewer": reviewer,
                 "status": "completed",
                 "completedAt": "2026-12-15T12:00:00+00:00",
@@ -122,26 +145,23 @@ def _install_completed_review(
                 "findingIds": finding_ids,
             },
         )
+        reviewer_entries.append(
+            {
+                "reviewer": reviewer,
+                "status": "completed",
+                "reportPath": f"docs/engineering/reviews/{reviewer}.json",
+            }
+        )
     summary = summarize_findings(findings)
     _write_json(
         tmp / "docs/engineering/architecture-review.json",
         {
             "schemaVersion": 1,
+            "evidenceFormat": 2,
             "status": "completed_eligible",
             "completedAt": "2026-12-15T12:05:00+00:00",
             "artifactsReviewed": reviewed,
-            "reviewers": [
-                {
-                    "reviewer": "architecture-reviewer",
-                    "status": "completed",
-                    "reportPath": "docs/engineering/reviews/architecture-reviewer.json",
-                },
-                {
-                    "reviewer": "database-reviewer",
-                    "status": "completed",
-                    "reportPath": "docs/engineering/reviews/database-reviewer.json",
-                },
-            ],
+            "reviewers": reviewer_entries,
             "findingsSummary": summary,
         },
     )
@@ -155,17 +175,12 @@ def _install_completed_review(
     state["lifecycle"]["status"] = "in_progress"
     state["outstandingHumanDecisions"] = outstanding
     _write_json(state_path, state)
-    _write_json(
-        tmp / "docs/engineering/architecture-approval-package.json",
-        {
-            "schemaVersion": 1,
-            "baselineVersion": "1.0.0",
-            "recommendation": "Adopt the modular baseline described in the HLD.",
-            "reviewStatus": "completed_eligible",
-            "outstandingDecisions": outstanding,
-            "risks": [],
-        },
+    package, package_errors = build_approval_package(
+        tmp, recommendation="Adopt the modular baseline described in the HLD."
     )
+    if package_errors or package is None:
+        raise AssertionError(package_errors)
+    _write_json(tmp / "docs/engineering/architecture-approval-package.json", package)
     accepted = [
         item["findingId"]
         for item in findings
@@ -817,6 +832,19 @@ class LifecycleTransitionTests(unittest.TestCase):
         self.assertEqual(ok, 0, err)
 
     def test_completion_requires_readiness_or_exemption(self) -> None:
+        _install_completed_review(self.tmp)
+        code, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 0, err)
         _set_phase(self.tmp, "PRODUCTION_READINESS")
         blocked, _out, err = self._transition("COMPLETE")
         self.assertEqual(blocked, 1)
@@ -1161,6 +1189,858 @@ class ApprovalRecoveryTests(unittest.TestCase):
             )
         )
         self.assertIsNone(state["architectureBaselineVersion"])
+
+
+def _rebind_review_evidence(tmp: Path) -> None:
+    review_path = tmp / "docs/engineering/architecture-review.json"
+    review = json.loads(review_path.read_text(encoding="utf-8"))
+    union: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for entry in review.get("reviewers") or []:
+        if entry.get("status") != "completed":
+            continue
+        report_path = tmp / entry["reportPath"]
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        paths = [
+            item["path"] if isinstance(item, dict) else item
+            for item in report.get("artifactsReviewed") or []
+        ]
+        fresh = _fingerprints(tmp, paths)
+        report["artifactsReviewed"] = fresh
+        report["evidenceFormat"] = 2
+        _write_json(report_path, report)
+        for item in fresh:
+            if item["path"] not in seen:
+                seen.add(item["path"])
+                union.append(item)
+    review["artifactsReviewed"] = union
+    review["evidenceFormat"] = 2
+    _write_json(review_path, review)
+    package, errors = build_approval_package(
+        tmp, recommendation="Adopt the modular baseline described in the HLD."
+    )
+    if errors or package is None:
+        raise AssertionError(errors)
+    _write_json(tmp / "docs/engineering/architecture-approval-package.json", package)
+
+
+def _baseline(tmp: Path) -> dict:
+    return json.loads((tmp / BASELINE_REL).read_text(encoding="utf-8"))
+
+
+def _write_baseline(tmp: Path, baseline: dict) -> None:
+    _write_json(tmp / BASELINE_REL, baseline)
+
+
+class FingerprintEvidenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="eng-fp-"))
+        _copy_engineering_scaffold(self.tmp)
+        _ready_baseline(self.tmp)
+        _install_completed_review(self.tmp)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _approve(self, attest: str = ATTEST) -> tuple[int, str, str]:
+        return _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                attest,
+            ]
+        )
+
+    def test_valid_fingerprints_allow_approval(self) -> None:
+        code, out, err = self._approve()
+        self.assertEqual(code, 0, err)
+        self.assertIn("approved by Jane Engineer", out)
+        baseline = _baseline(self.tmp)
+        self.assertEqual(baseline["status"], "approved")
+        attestation = baseline["approvalAttestation"]
+        self.assertEqual(attestation["identityAuthentication"], "not_performed")
+        self.assertEqual(len(attestation["architectureSnapshotSha256"]), 64)
+        code, out, err = _cli(
+            ["validate", "--project", str(self.tmp), "--target", "all"]
+        )
+        self.assertEqual(code, 0, out + err)
+
+    def test_approval_metadata_does_not_change_design_fingerprint(self) -> None:
+        baseline = _baseline(self.tmp)
+        original = baseline_design_sha256(baseline)
+        for field, value in (
+            ("status", "approved"),
+            ("approvedAt", "2026-12-15T12:00:00+00:00"),
+            ("approvedBy", "Jane Engineer"),
+            ("approvalId", "BASELINE-APPROVAL-1.0.0"),
+            (
+                "approvalAttestation",
+                {
+                    "approverAttestedName": "Jane Engineer",
+                    "identityAuthentication": "not_performed",
+                    "confirmation": "explicit_attestation_phrase",
+                    "architectureSnapshotSha256": "a" * 64,
+                },
+            ),
+        ):
+            mutated = json.loads(json.dumps(baseline))
+            mutated[field] = value
+            self.assertEqual(baseline_design_sha256(mutated), original, field)
+
+    def test_each_design_field_changes_the_fingerprint(self) -> None:
+        baseline = _baseline(self.tmp)
+        original = baseline_design_sha256(baseline)
+        mutations = {
+            "schemaVersion": 2,
+            "version": "1.0.1",
+            "requirementRefs": ["FR-1"],
+            "decisionRefs": ["ADR-1"],
+            "components": [
+                {
+                    "componentId": "timeline-service",
+                    "responsibility": "A different responsibility",
+                }
+            ],
+            "dataOwnership": [
+                {"entity": "FeedItem", "ownerComponentId": "post-service"}
+            ],
+            "interfaces": [{"name": "feed-read", "protocol": "http"}],
+            "constraints": [{"name": "region", "value": "single-region"}],
+            "reviewScope": {"persistence": True},
+            "deploymentTopology": "single-az",
+        }
+        for field, value in mutations.items():
+            mutated = json.loads(json.dumps(baseline))
+            mutated[field] = value
+            self.assertNotEqual(baseline_design_sha256(mutated), original, field)
+
+    def _mutate_report(self, artifacts: list) -> None:
+        for reviewer in ("architecture-reviewer", "database-reviewer"):
+            path = self.tmp / "docs/engineering/reviews" / f"{reviewer}.json"
+            report = json.loads(path.read_text(encoding="utf-8"))
+            report["artifactsReviewed"] = artifacts
+            _write_json(path, report)
+        review = json.loads(
+            (self.tmp / "docs/engineering/architecture-review.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        review["artifactsReviewed"] = artifacts
+        _write_json(self.tmp / "docs/engineering/architecture-review.json", review)
+
+    def test_modified_hld_blocks_approval_and_leaves_baseline_draft(self) -> None:
+        hld = self.tmp / HLD_REL
+        hld.write_text(
+            hld.read_text(encoding="utf-8") + "\nA later edit.\n", encoding="utf-8"
+        )
+        code, _out, err = self._approve()
+        self.assertEqual(code, 1)
+        self.assertIn("stale fingerprint", err)
+        self.assertIn(HLD_REL, err)
+        self.assertEqual(_baseline(self.tmp)["status"], "draft")
+
+    def test_modified_baseline_design_blocks_approval(self) -> None:
+        baseline = _baseline(self.tmp)
+        baseline["components"][0]["responsibility"] = "Changed after review"
+        _write_baseline(self.tmp, baseline)
+        code, _out, err = self._approve()
+        self.assertEqual(code, 1)
+        self.assertIn("stale fingerprint", err)
+        self.assertIn(BASELINE_REL, err)
+        self.assertEqual(_baseline(self.tmp)["status"], "draft")
+
+    def test_modified_ownership_interface_and_constraint_block_approval(self) -> None:
+        for field, value in (
+            (
+                "dataOwnership",
+                [{"entity": "FeedItem", "ownerComponentId": "post-service"}],
+            ),
+            ("interfaces", [{"name": "feed-read", "protocol": "http"}]),
+            ("constraints", [{"name": "residency", "value": "in-region"}]),
+        ):
+            with self.subTest(field=field):
+                shutil.rmtree(self.tmp, ignore_errors=True)
+                self.tmp = Path(tempfile.mkdtemp(prefix="eng-fp-"))
+                _copy_engineering_scaffold(self.tmp)
+                _ready_baseline(self.tmp)
+                _install_completed_review(self.tmp)
+                baseline = _baseline(self.tmp)
+                baseline[field] = value
+                _write_baseline(self.tmp, baseline)
+                code, _out, err = self._approve()
+                self.assertEqual(code, 1, field)
+                self.assertIn("stale fingerprint", err)
+                self.assertEqual(_baseline(self.tmp)["status"], "draft")
+
+    def test_modified_adr_invalidates_snapshot(self) -> None:
+        adr = self.tmp / "docs/architecture/adr/0001-feed.md"
+        adr.parent.mkdir(parents=True)
+        adr.write_text("# ADR\n\nUse a modular monolith.\n", encoding="utf-8")
+        _rebind_review_evidence(self.tmp)
+        adr.write_text("# ADR\n\nUse a different boundary.\n", encoding="utf-8")
+        code, _out, err = self._approve()
+        self.assertEqual(code, 1)
+        self.assertIn("stale approval snapshot", err)
+        self.assertIn("0001-feed.md", err)
+        self.assertEqual(_baseline(self.tmp)["status"], "draft")
+
+    def test_deleted_reviewed_artifact_blocks_approval(self) -> None:
+        (self.tmp / HLD_REL).unlink()
+        code, _out, err = self._approve()
+        self.assertEqual(code, 1)
+        self.assertIn("missing", err)
+        self.assertEqual(_baseline(self.tmp)["status"], "draft")
+
+    def test_missing_duplicate_and_bad_paths_are_rejected(self) -> None:
+        hld_sha = _fingerprints(self.tmp, [HLD_REL])[0]["sha256"]
+        cases = {
+            "missing-baseline": [{"path": HLD_REL, "sha256": hld_sha}],
+            "duplicate": [
+                {"path": HLD_REL, "sha256": hld_sha},
+                {"path": HLD_REL, "sha256": hld_sha},
+            ],
+            "malformed": [{"path": HLD_REL, "sha256": "not-a-hash"}],
+            "absolute": [{"path": "/etc/passwd", "sha256": "a" * 64}],
+            "traversal": [{"path": "../outside.md", "sha256": "b" * 64}],
+        }
+        expectations = {
+            "missing-baseline": "missing",
+            "duplicate": "duplicate",
+            "malformed": "malformed",
+            "absolute": "absolute",
+            "traversal": "traversal",
+        }
+        for name, artifacts in cases.items():
+            with self.subTest(name=name):
+                _install_completed_review(self.tmp)
+                self._mutate_report(artifacts)
+                code, _out, err = self._approve()
+                self.assertEqual(code, 1, err)
+                self.assertIn(expectations[name], err)
+                self.assertEqual(_baseline(self.tmp)["status"], "draft")
+
+    def test_symlink_escape_is_rejected(self) -> None:
+        outside = Path(tempfile.mkdtemp(prefix="eng-outside-"))
+        try:
+            target = outside / "secret.md"
+            target.write_text("outside the project\n", encoding="utf-8")
+            link = self.tmp / "docs/architecture/escape.md"
+            link.symlink_to(target)
+            self._mutate_report(
+                [{"path": "docs/architecture/escape.md", "sha256": "c" * 64}]
+            )
+            code, _out, err = self._approve()
+            self.assertEqual(code, 1)
+            self.assertIn("symlink escapes", err)
+            self.assertEqual(_baseline(self.tmp)["status"], "draft")
+        finally:
+            shutil.rmtree(outside, ignore_errors=True)
+
+    def test_hld_change_after_approval_fails_validation_until_rereview(self) -> None:
+        code, _out, err = self._approve()
+        self.assertEqual(code, 0, err)
+        hld = self.tmp / HLD_REL
+        hld.write_text(
+            hld.read_text(encoding="utf-8") + "\nEdited after approval.\n",
+            encoding="utf-8",
+        )
+        code, out, _err = _cli(
+            ["validate", "--project", str(self.tmp), "--target", "all"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("stale fingerprint", out)
+        refused, _out, err = self._approve()
+        self.assertEqual(refused, 1)
+        self.assertIn("stale", err)
+        self.assertEqual(_baseline(self.tmp)["status"], "approved")
+
+        baseline = _baseline(self.tmp)
+        baseline["status"] = "draft"
+        baseline["version"] = "1.0.1"
+        _write_baseline(self.tmp, baseline)
+        _set_phase(self.tmp, "INTERNAL_REVIEW")
+        _rebind_review_evidence(self.tmp)
+        packaged, out, err = _cli(
+            [
+                "package-approval",
+                "--project",
+                str(self.tmp),
+                "--recommendation",
+                "Adopt the revised modular baseline described in the HLD.",
+            ]
+        )
+        self.assertEqual(packaged, 0, err + out)
+        code, out, err = self._approve("APPROVE BASELINE 1.0.1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1.0.1", out)
+        code, out, err = _cli(
+            ["validate", "--project", str(self.tmp), "--target", "all"]
+        )
+        self.assertEqual(code, 0, out + err)
+
+
+class ExemptionAttestationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="eng-exempt-"))
+        _copy_engineering_scaffold(self.tmp)
+        _ready_baseline(self.tmp)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _require_security(self) -> None:
+        baseline = _baseline(self.tmp)
+        baseline["reviewScope"] = {
+            "authenticationOrSensitiveData": True,
+            "performanceSensitive": False,
+        }
+        _write_baseline(self.tmp, baseline)
+
+    def _attest(self, *extra: str) -> tuple[int, str, str]:
+        return _cli(
+            [
+                "attest-review-exemption",
+                "--project",
+                str(self.tmp),
+                "--reviewer",
+                "security-reviewer",
+                "--approver",
+                "Jane Engineer",
+                "--reason",
+                "Security review is not applicable to this read-only feed slice.",
+                *extra,
+            ]
+        )
+
+    def test_architecture_reviewer_cannot_be_exempted(self) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        code, _out, err = _cli(
+            [
+                "attest-review-exemption",
+                "--project",
+                str(self.tmp),
+                "--reviewer",
+                "architecture-reviewer",
+                "--approver",
+                "Jane Engineer",
+                "--reason",
+                "Trying to skip the required architecture review.",
+                "--attest",
+                "EXEMPT REVIEWER architecture-reviewer FOR BASELINE 1.0.0",
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be exempted", err)
+        self.assertFalse(
+            (self.tmp / "docs/engineering/review-exemptions.json").exists()
+        )
+
+    def test_missing_or_wrong_phrase_and_empty_reason_and_ai_name(self) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        missing, _out, err = self._attest()
+        self.assertEqual(missing, 1)
+        self.assertIn("EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0", err)
+        wrong, _out, err = self._attest("--attest", "EXEMPT REVIEWER security-reviewer")
+        self.assertEqual(wrong, 1)
+        self.assertIn("exactly", err)
+        empty, _out, err = _cli(
+            [
+                "attest-review-exemption",
+                "--project",
+                str(self.tmp),
+                "--reviewer",
+                "security-reviewer",
+                "--approver",
+                "Jane Engineer",
+                "--reason",
+                "   ",
+                "--attest",
+                "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0",
+            ]
+        )
+        self.assertEqual(empty, 1)
+        self.assertIn("reason", err)
+        ai, _out, err = _cli(
+            [
+                "attest-review-exemption",
+                "--project",
+                str(self.tmp),
+                "--reviewer",
+                "security-reviewer",
+                "--approver",
+                "claude",
+                "--reason",
+                "An assistant cannot exempt a reviewer.",
+                "--attest",
+                "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0",
+            ]
+        )
+        self.assertEqual(ai, 1)
+        self.assertIn("not authorized", err)
+        self.assertFalse(
+            (self.tmp / "docs/engineering/review-exemptions.json").exists()
+        )
+
+    def test_explicit_exemption_is_idempotent_and_required_for_json(self) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        phrase = "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0"
+        code, out, err = self._attest("--attest", phrase)
+        self.assertEqual(code, 0, err)
+        self.assertIn("recorded", out)
+        again, out, err = self._attest("--attest", phrase)
+        self.assertEqual(again, 0, err)
+        self.assertIn("already recorded", out)
+        approvals = (self.tmp / "docs/engineering/approvals.md").read_text(
+            encoding="utf-8"
+        )
+        exemption_id = out.split()[1]
+        self.assertEqual(approvals.count(exemption_id), 1)
+        record = json.loads(
+            (self.tmp / "docs/engineering/review-exemptions.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        saved = record["exemptions"][0]
+        self.assertEqual(saved["identityAuthentication"], "not_performed")
+        self.assertEqual(saved["attestationPhrase"], phrase)
+        self.assertNotEqual(saved["approverAttestedName"], "verified identity")
+        _rebind_review_evidence(self.tmp)
+        approved, out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(approved, 0, err)
+        self.assertIn(
+            "database-reviewer",
+            (self.tmp / "docs/engineering/architecture-review.json").read_text(
+                encoding="utf-8"
+            ),
+        )
+
+    def test_json_exemption_without_record_or_with_fake_id_is_rejected(self) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        review_path = self.tmp / "docs/engineering/architecture-review.json"
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+        review["reviewers"].append(
+            {
+                "reviewer": "security-reviewer",
+                "status": "exempt",
+                "exemptionReason": "Written into JSON without the attestation command.",
+                "exemptedBy": "Jane Engineer",
+            }
+        )
+        _write_json(review_path, review)
+        code, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("attest-review-exemption", err)
+
+        review["reviewers"][-1]["exemptionId"] = "REVIEW-EXEMPTION-fabricated"
+        _write_json(review_path, review)
+        code, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("fabricated", err)
+
+    def test_exemption_does_not_cover_a_new_version_or_remove_other_reviewers(
+        self,
+    ) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        code, _out, err = self._attest(
+            "--attest", "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0"
+        )
+        self.assertEqual(code, 0, err)
+        review_path = self.tmp / "docs/engineering/architecture-review.json"
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+        review["reviewers"] = [
+            item
+            for item in review["reviewers"]
+            if item["reviewer"] != "database-reviewer"
+        ]
+        _write_json(review_path, review)
+        _rebind_review_evidence(self.tmp)
+        blocked, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(blocked, 1)
+        self.assertIn("database-reviewer", err)
+
+        _install_completed_review(self.tmp)
+        self._attest("--attest", "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0")
+        baseline = _baseline(self.tmp)
+        baseline["version"] = "2.0.0"
+        _write_baseline(self.tmp, baseline)
+        _rebind_review_evidence(self.tmp)
+        reused, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                "APPROVE BASELINE 2.0.0",
+            ]
+        )
+        self.assertEqual(reused, 1)
+        self.assertTrue(
+            "does not match current baseline" in err
+            or "different architecture-design" in err,
+            err,
+        )
+
+    def test_adr_scope_change_invalidates_exemption(self) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        code, _out, err = self._attest(
+            "--attest", "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0"
+        )
+        self.assertEqual(code, 0, err)
+        adr = self.tmp / "docs/architecture/adr/0002-credentials.md"
+        adr.parent.mkdir(parents=True, exist_ok=True)
+        adr.write_text(
+            "# ADR\n\nStore customer credentials in the primary database.\n",
+            encoding="utf-8",
+        )
+        _rebind_review_evidence(self.tmp)
+        code, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("architecture scope", err)
+
+    def test_design_change_invalidates_exemption(self) -> None:
+        self._require_security()
+        _install_completed_review(self.tmp)
+        code, _out, err = self._attest(
+            "--attest", "EXEMPT REVIEWER security-reviewer FOR BASELINE 1.0.0"
+        )
+        self.assertEqual(code, 0, err)
+        baseline = _baseline(self.tmp)
+        baseline["components"][0]["responsibility"] = (
+            "Changed scope after the exemption"
+        )
+        _write_baseline(self.tmp, baseline)
+        _rebind_review_evidence(self.tmp)
+        code, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("architecture-design", err)
+
+    def test_structured_non_applicable_reviewer_needs_no_exemption(self) -> None:
+        baseline = _baseline(self.tmp)
+        baseline["dataOwnership"] = []
+        baseline["interfaces"] = []
+        baseline["constraints"] = []
+        baseline["reviewScope"] = {
+            "persistence": False,
+            "authenticationOrSensitiveData": False,
+            "performanceSensitive": False,
+        }
+        _write_baseline(self.tmp, baseline)
+        _install_completed_review(self.tmp, reviewers=("architecture-reviewer",))
+        names = [name for name, _why in applicable_reviewers(baseline, self.tmp)]
+        self.assertEqual(names, ["architecture-reviewer"])
+        code, out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 0, err + out)
+
+    def test_scope_flags_and_hld_keywords_select_reviewers(self) -> None:
+        baseline = {
+            "components": [
+                {"componentId": "timeline-service", "responsibility": "Feed read path"}
+            ],
+            "dataOwnership": [],
+            "interfaces": [],
+            "constraints": [],
+            "reviewScope": {"authenticationOrSensitiveData": True},
+        }
+        names = {name for name, _why in applicable_reviewers(baseline, self.tmp)}
+        self.assertIn("security-reviewer", names)
+        self.assertNotIn("performance-reviewer", names)
+        baseline["reviewScope"] = {"performanceSensitive": True, "persistence": True}
+        names = {name for name, _why in applicable_reviewers(baseline, self.tmp)}
+        self.assertIn("performance-reviewer", names)
+        self.assertIn("database-reviewer", names)
+        self.assertNotIn("security-reviewer", names)
+
+        hld = self.tmp / HLD_REL
+        hld.parent.mkdir(parents=True, exist_ok=True)
+        hld.write_text(
+            "timeline-service handles authentication for the feed.\n", encoding="utf-8"
+        )
+        baseline["reviewScope"] = {"authenticationOrSensitiveData": False}
+        names = {name for name, _why in applicable_reviewers(baseline, self.tmp)}
+        self.assertIn(
+            "security-reviewer",
+            names,
+            "an explicit false flag must not hide authentication in the HLD",
+        )
+
+
+class LifecycleEvidenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="eng-life-ev-"))
+        _copy_engineering_scaffold(self.tmp)
+        _ready_baseline(self.tmp)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _validate(self) -> tuple[int, str, str]:
+        return _cli(["validate", "--project", str(self.tmp), "--target", "all"])
+
+    def _fresh(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        self.tmp = Path(tempfile.mkdtemp(prefix="eng-life-ev-"))
+        _copy_engineering_scaffold(self.tmp)
+        _ready_baseline(self.tmp)
+
+    def _approve(self) -> None:
+        _install_completed_review(self.tmp)
+        code, _out, err = _cli(
+            [
+                "approve-baseline",
+                "--project",
+                str(self.tmp),
+                "--approver",
+                "Jane Engineer",
+                "--attest",
+                ATTEST,
+            ]
+        )
+        self.assertEqual(code, 0, err)
+
+    def test_early_phases_pass_without_review_completion(self) -> None:
+        for phase in ("DISCOVERY", "REQUIREMENTS_DRAFT", "ARCHITECTURE_DRAFT"):
+            with self.subTest(phase=phase):
+                _set_phase(self.tmp, phase)
+                code, out, err = self._validate()
+                self.assertEqual(code, 0, out + err)
+
+    def test_later_phases_fail_closed_without_current_evidence(self) -> None:
+        _install_completed_review(self.tmp)
+        review_path = self.tmp / "docs/engineering/architecture-review.json"
+        cases = (
+            ("IMPLEMENTATION", "missing-review", "architecture review"),
+            ("IMPLEMENTATION", "not_started", "not started"),
+            ("IMPLEMENTATION", "in_progress", "in progress"),
+        )
+        for phase, mode, needle in cases:
+            with self.subTest(mode=mode):
+                _install_completed_review(self.tmp)
+                if mode == "missing-review":
+                    review_path.unlink()
+                elif mode == "not_started":
+                    review = json.loads(review_path.read_text(encoding="utf-8"))
+                    review["status"] = "not_started"
+                    review["reviewers"] = []
+                    _write_json(review_path, review)
+                else:
+                    review = json.loads(review_path.read_text(encoding="utf-8"))
+                    review["status"] = "in_progress"
+                    for entry in review["reviewers"]:
+                        entry["status"] = "in_progress"
+                        entry.pop("reportPath", None)
+                    _write_json(review_path, review)
+                _set_phase(self.tmp, phase)
+                code, out, _err = self._validate()
+                self.assertEqual(code, 1, out)
+                self.assertIn(needle, out)
+
+    def test_manual_implementation_state_rejects_draft_and_stale_evidence(self) -> None:
+        _set_phase(self.tmp, "IMPLEMENTATION")
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("approved", out)
+
+        self._approve()
+        _set_phase(self.tmp, "IMPLEMENTATION")
+        code, out, err = self._validate()
+        self.assertEqual(code, 0, out + err)
+
+        hld = self.tmp / HLD_REL
+        hld.write_text(
+            hld.read_text(encoding="utf-8") + "\nManual edit.\n", encoding="utf-8"
+        )
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("stale fingerprint", out)
+
+        _rebind_review_evidence(self.tmp)
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("does not cover", out)
+
+    def test_stale_package_missing_audit_version_mismatch_and_journal(self) -> None:
+        self._approve()
+        _set_phase(self.tmp, "IMPLEMENTATION")
+        package_path = self.tmp / "docs/engineering/architecture-approval-package.json"
+        package = json.loads(package_path.read_text(encoding="utf-8"))
+        package["architectureSnapshotSha256"] = "d" * 64
+        package["snapshot"]["baselineDesignSha256"] = "e" * 64
+        _write_json(package_path, package)
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("snapshot", out)
+
+        self._fresh()
+        self._approve()
+        _set_phase(self.tmp, "IMPLEMENTATION")
+        approvals = self.tmp / "docs/engineering/approvals.md"
+        approvals.write_text(
+            "# Engineering approvals\n\n| Date | ID |\n|---|---|\n", encoding="utf-8"
+        )
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("audit", out)
+
+        self._fresh()
+        self._approve()
+        state_path = self.tmp / "docs/engineering/project-state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["lifecycle"]["phase"] = "IMPLEMENTATION"
+        state["architectureBaselineVersion"] = "9.9.9"
+        _write_json(state_path, state)
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("9.9.9", out)
+
+        self._fresh()
+        self._approve()
+        _set_phase(self.tmp, "VERIFICATION")
+        (self.tmp / "docs/engineering/approval-journal.json").write_text(
+            "{}\n", encoding="utf-8"
+        )
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("approval journal", out)
+
+    def test_production_and_complete_still_require_their_own_evidence(self) -> None:
+        self._approve()
+        _set_phase(self.tmp, "PRODUCTION_READINESS")
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("not a pass", out)
+        _set_phase(self.tmp, "COMPLETE")
+        code, out, _err = self._validate()
+        self.assertEqual(code, 1)
+        self.assertIn("readinessCriteriaMet", out)
+
+    def test_transition_cannot_enter_implementation_without_approval(self) -> None:
+        _set_phase(self.tmp, "COMPONENT_DESIGN")
+        code, _out, err = _cli(
+            ["transition", "--project", str(self.tmp), "--to", "IMPLEMENTATION"]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("approved", err)
+        state = json.loads(
+            (self.tmp / "docs/engineering/project-state.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(state["lifecycle"]["phase"], "COMPONENT_DESIGN")
+
+
+class ApprovalJournalSnapshotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="eng-journal-"))
+        _copy_engineering_scaffold(self.tmp)
+        _ready_baseline(self.tmp)
+        _install_completed_review(self.tmp)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_changed_snapshot_cannot_be_recovered_from_an_old_journal(self) -> None:
+        ok, msg, _dup = approve_baseline(
+            self.tmp,
+            approver="Jane Engineer",
+            attest=ATTEST,
+            _interrupt_after="journal",
+        )
+        self.assertFalse(ok, msg)
+        hld = self.tmp / HLD_REL
+        hld.write_text(
+            hld.read_text(encoding="utf-8") + "\nChanged during recovery.\n",
+            encoding="utf-8",
+        )
+        ok, msg, _dup = approve_baseline(
+            self.tmp, approver="Jane Engineer", attest=ATTEST
+        )
+        self.assertFalse(ok)
+        self.assertIn("unrecoverable", msg)
+        self.assertIn("snapshot", msg)
+        self.assertEqual(_baseline(self.tmp)["status"], "draft")
+        self.assertTrue((self.tmp / "docs/engineering/approval-journal.json").exists())
 
 
 if __name__ == "__main__":

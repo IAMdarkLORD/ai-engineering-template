@@ -6,6 +6,30 @@ MINOR for new capabilities, PATCH for fixes and wording.
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-15
+### Added
+- Content-addressed reviewer evidence (`evidenceFormat` 2). Each reviewed artifact stores a SHA-256.
+  `baseline.json` is hashed from its architecture-design projection, so approval metadata does not
+  invalidate the review. The approval package records `architectureSnapshotSha256` for the HLD,
+  baseline design, reviewed architecture artifacts, ADRs and deployment documents when present,
+  findings, decisions, assumptions, reviewer reports, and the review record. The package does not
+  hash itself, `approvals.md`, or the approval journal.
+- `attest-review-exemption` records an explicit phrase, attested name, baseline version, and
+  architecture-design fingerprint in `review-exemptions.json` and `approvals.md`.
+  `identityAuthentication` is `not_performed`. The architecture reviewer cannot be exempted.
+- `package-approval` writes an approval package from the current snapshot and refuses to do so
+  until the review evidence is eligible. It does not rewrite reviewer reports.
+- `validate --target all` rejects later lifecycle phases (`ARCHITECTURE_APPROVED` through `COMPLETE`)
+  when review evidence, the approval snapshot, or the audit row is missing, stale, or inconsistent,
+  including when `project-state.json` was edited by hand.
+
+### Changed
+- v2.0.2 reviewer reports that only list paths are not valid evidence. Re-run the reviewers and
+  regenerate the approval package. Do not invent hashes.
+- A reviewer exemption written only into `architecture-review.json` is rejected.
+- An approval journal stores the architecture snapshot digest. Recovery refuses a changed snapshot
+  instead of approving it. A changed architecture needs a new baseline version and a new attestation.
+
 ## [2.0.2] - 2026-12-15
 ### Added
 - Architecture review record (`docs/engineering/architecture-review.json`) and per-reviewer JSON reports.

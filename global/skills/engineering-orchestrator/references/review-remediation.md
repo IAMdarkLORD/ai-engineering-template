@@ -2,8 +2,10 @@
 
 ## Select reviewers
 
-Applicability is computed from the baseline (components, data ownership, interfaces, constraints,
-`reviewScope`). Do not require every reviewer for every project.
+Applicability uses `reviewScope` when a flag is true, and still checks components, data ownership,
+interfaces, constraints, the HLD, and ADRs. A false flag does not suppress a hit in that content.
+Do not require every reviewer for every project. A reviewer the scope does not require needs no
+exemption. A required reviewer is skipped only through `attest-review-exemption`.
 
 | Trigger | Reviewers |
 |---|---|
@@ -17,20 +19,35 @@ Write one report per completed reviewer at `docs/engineering/reviews/<reviewer>.
 ```json
 {
   "schemaVersion": 1,
+  "evidenceFormat": 2,
   "reviewer": "architecture-reviewer",
   "status": "completed",
   "completedAt": "2026-12-15T12:00:00+00:00",
   "method": "independent-reviewer-agent",
   "checklistCompleted": true,
   "artifactsReviewed": [
-    "docs/architecture/hld.md",
-    "docs/architecture/baseline/baseline.json"
+    {"path": "docs/architecture/hld.md", "sha256": "<sha256 of the file bytes>"},
+    {"path": "docs/architecture/baseline/baseline.json", "sha256": "<sha256 of the design projection>"}
   ],
   "findingIds": []
 }
 ```
 
-`method` must be `independent-reviewer-agent`. A summary field does not complete the review.
+`method` must be `independent-reviewer-agent`. `evidenceFormat` must be 2. A summary field does not
+complete the review. A path without `sha256` is not evidence. The baseline digest excludes
+`status`, `approvedAt`, `approvedBy`, `approvalId`, and `approvalAttestation`. Recompute it from
+the file. Do not copy a hash from an older report after the file changes.
+
+Then write the package, which refuses to run until the review is eligible:
+
+```bash
+python3 scripts/engineering/cli.py package-approval --project . \
+  --recommendation "Adopt the reviewed baseline."
+```
+
+Changing a reviewed file, the baseline design, a relevant ADR, findings, or decisions makes that
+package stale. Set the baseline back to draft, bump `version`, re-run the affected reviewers, write
+a new package, and ask for a new attestation. Do not reuse the previous approval.
 Record the rollup in `docs/engineering/architecture-review.json` with status `not_started`,
 `in_progress`, `completed_with_blockers`, or `completed_eligible`. The CLI recomputes that status
 and rejects a rollup the reports do not support.

@@ -109,17 +109,33 @@ Routine component LLDs afterward do not need another full approval when they val
 See `references/review-remediation.md`. Select reviewers from the design, not from a fixed list of every agent:
 
 - `architecture-reviewer` for every architecture approval (cannot be exempted)
-- `database-reviewer` when the baseline has data ownership, persistence, or `reviewScope.persistence`
-- `security-reviewer` when authentication, sensitive data, or `reviewScope.authenticationOrSensitiveData` is in scope
+- `database-reviewer` when the baseline has data ownership or persistence, or the HLD/ADRs say so.
+  `reviewScope.persistence: true` forces it. `false` does not hide a database in the design.
+- `security-reviewer` when authentication or sensitive data is in the design or
+  `reviewScope.authenticationOrSensitiveData` is true
 - `performance-reviewer` when latency, throughput, or `reviewScope.performanceSensitive` is in scope
 
-An exemption is a reviewer entry with `status: exempt`, a real `exemptionReason`, and a human `exemptedBy`.
+A reviewer who is not applicable needs no exemption. When a required reviewer is deliberately
+skipped, the human attests. Do not type the phrase yourself:
+
+```bash
+python3 scripts/engineering/cli.py attest-review-exemption --project . \
+  --reviewer security-reviewer --approver "<name the user gave>" \
+  --reason "<why this review does not apply>" \
+  --attest "EXEMPT REVIEWER security-reviewer FOR BASELINE <version>"
+```
+
+The command records the attested name, `identityAuthentication: not_performed`, the baseline
+version, and the architecture-design fingerprint. Writing `status: exempt` into JSON is not enough.
 
 After a reviewer agent returns, write `docs/engineering/reviews/<reviewer>.json` with `method`
-`independent-reviewer-agent`, `checklistCompleted: true`, `artifactsReviewed`, and `findingIds`
-(an empty array when there were none). Then set `docs/engineering/architecture-review.json`.
-The CLI recomputes status. You must not mark the review `completed_eligible` because you wrote a summary.
-An empty `findings.json` does not prove a review happened.
+`independent-reviewer-agent`, `evidenceFormat: 2`, `checklistCompleted: true`, `artifactsReviewed`
+as `{path, sha256}` fingerprints, and `findingIds` (an empty array when there were none). Then set
+`docs/engineering/architecture-review.json` to `evidenceFormat` 2. Compute hashes with
+`package-approval` after the reports exist. Do not invent a hash for a file the reviewer did not
+read, and do not refresh a stale hash to make validation pass. A v2.0.2 path-only report must be
+re-reviewed. The CLI recomputes status. You must not mark the review `completed_eligible` because
+you wrote a summary. An empty `findings.json` does not prove a review happened.
 
 Store findings in `findings.json`: `findingId`, `reviewer`, `severity`, `evidence`, `affectedArtifact`,
 `failureScenario`, `recommendation`, `remediationStatus`, `verificationEvidence`, `humanDecisionRequired`.
