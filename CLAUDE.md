@@ -13,8 +13,8 @@ This file holds what is specific to **this** project. Keep it short (< ~100 line
 ## Project profile
 - **Stack:** {{STACK}}
 - **Created:** {{CREATED}} from ai-engineering-template (version in `.template-lock.json`)
-- **Product docs:** `docs/product/` · **Architecture:** `docs/architecture/` (ADRs in `adr/`) ·
-  **Runbooks:** `docs/runbooks/` · **Templates:** `docs/templates/`
+- **Product docs:** `docs/product/` · **Architecture:** `docs/architecture/` (baseline in `baseline/`, ADRs in `adr/`) ·
+  **Engineering state:** `docs/engineering/` · **Runbooks:** `docs/runbooks/` · **Templates:** `docs/templates/`
 
 ## Commands
 | Purpose | Command |
@@ -24,11 +24,13 @@ This file holds what is specific to **this** project. Keep it short (< ~100 line
 | Security checks | `scripts/verify.sh security` |
 | Review DB migrations | `scripts/verify.sh migrations` |
 | Hook self-tests | `python3 scripts/claude-hooks/tests/test_hooks.py` |
+| Engineering state validate | `python3 scripts/engineering/cli.py validate --project .` |
 <!-- Add run/build/dev-server commands once the stack exists. -->
 
 ## Workflow for this project
-- New capability: `/product-discovery` → `/system-architecture` (approval gate) → TDD
-  (`/verification`) → reviewer agents → `scripts/verify.sh full` → evidence in the summary.
+- New capability: `/engineering-orchestrator` (coordinates discovery → architecture → implementation;
+  state in `docs/engineering/`) → TDD (`/verification`) → reviewer agents → `scripts/verify.sh full`
+  → evidence in the summary.
 - Small change: failing test → fix → `scripts/verify.sh fast` → report evidence.
 - Evidence lives in `.verification/` (git-ignored). Quote the verdict and log path.
 - Quality gates are enforced by hooks in `.claude/settings.json` (see `scripts/claude-hooks/`):

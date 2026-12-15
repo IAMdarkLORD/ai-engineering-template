@@ -71,9 +71,10 @@ rules (e.g. "never oversell"), and links to docs. Keep it under ~100 lines.
 Run the `/product-discovery` workflow with what you know; write `docs/product/PRD.md` from
 `docs/templates/prd.md`; mark assumptions. Ask the user to confirm scope and NFR numbers.
 
-### 8. Begin architecture
-For non-trivial products, start `/system-architecture`: requirements digest + capacity estimate +
-alternatives, then stop at the first approval gate. For small tools, a short ADR is enough.
+### 8. Begin engineering lifecycle
+Run `/engineering-orchestrator` so `docs/engineering/project-state.json` tracks phase and next actions.
+For non-trivial products it delegates to `/product-discovery` and `/system-architecture` (consolidated
+approval package instead of multiple chat gates). For small tools, a short ADR plus baseline stub is enough.
 
 ### 9. Validate
 ```

@@ -11,7 +11,7 @@ numbers before technology, tests before claims, approval before risk.
 
 | Layer | Location | Contents | How it gets there |
 |---|---|---|---|
-| **A. Global (personal)** | `~/.claude/` | `CLAUDE.md`, 9 skills, 5 agents, personal settings | `scripts/template/install-global.sh --apply` from `global/` |
+| **A. Global (personal)** | `~/.claude/` | `CLAUDE.md`, 11 skills, 5 agents, experience library, personal settings | `scripts/template/install-global.sh --apply` from `global/` |
 | **B. Project template** | this repo | Project `CLAUDE.md`, `.claude/settings.json` + rules, hooks, `scripts/verify.sh`, docs templates, CI templates | `/new-project` or `template_tool.py init` |
 
 Global skills/agents are **not** copied into projects; projects only carry project-specific configuration.
@@ -40,6 +40,8 @@ scripts/verify.sh fast
 ## Skills (global, invoke with `/name`)
 | Skill | Use for |
 |---|---|
+| `/engineering-orchestrator` | **Lifecycle entry:** state-aware coordination from discovery through production readiness |
+| `/engineering-experience` | Retrieve curated engineering patterns by topic (feeds, payments, DB, cache, …) |
 | `/product-discovery` | Idea → PRD, FR/NFR, journeys, stories, acceptance criteria, MVP cut |
 | `/system-architecture` | Capacity maths, alternatives, HLD/LLD, C4/sequence/ER/deployment diagrams, failure analysis, ADRs |
 | `/backend-engineering` | Java/Spring Boot (default) and other backends: APIs, data, transactions, idempotency, concurrency |
@@ -67,6 +69,17 @@ Ask e.g. "Use the database-reviewer agent on the new migration".
 
 `scripts/verify.sh fast|full|security|migrations` is the single entry point used by hooks, agents and
 CI (`--strict` in CI so missing tools fail). Evidence: `.verification/*.log`, `latest.json`, `history.jsonl`.
+
+## Engineering state (per project)
+Persistent progress lives in `docs/engineering/` (`project-state.json`, decisions, assumptions,
+artifact dependencies, review findings) and `docs/architecture/baseline/baseline.json`. Resume with
+`/engineering-orchestrator` — not chat memory.
+
+```bash
+python3 scripts/engineering/cli.py validate --project .
+python3 scripts/engineering/cli.py transition --project . --to ARCHITECTURE_DRAFT
+python3 scripts/engineering/cli.py impact --project . --artifact HLD --upstream PRD
+```
 
 ## Template versioning and sync
 - `TEMPLATE_VERSION` (SemVer) + `CHANGELOG.md`; each project records its version and per-file hashes
@@ -96,9 +109,9 @@ python3 $AI_ENGINEERING_TEMPLATE/scripts/template/template_tool.py adopt <name> 
 Recommended alternative: `init` locally, then `gh repo create <owner>/<name> --private --source . --remote origin`.
 
 ## Evaluations
-`evals/` contains 5 architecture scenarios (social photo, messaging, video, ticket booking,
-notifications), implementation and security evals, and a 10-dimension rubric. Listing a scenario does not
-mean such a system has been built or validated. See `evals/README.md`.
+`evals/` contains architecture, implementation, and security suites, plus **workflow evals**
+(orchestration, state recovery, impact analysis). Listing a scenario does not mean such a system has been
+built or validated. See `evals/README.md` and `evals/workflow-evals/README.md`.
 
 ## Maintenance
 See `TEMPLATE_MAINTENANCE.md`. Always run:

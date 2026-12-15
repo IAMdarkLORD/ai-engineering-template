@@ -6,6 +6,25 @@ MINOR for new capabilities, PATCH for fixes and wording.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-15
+### Added
+- **Engineering orchestrator** (`global/skills/engineering-orchestrator/`): lifecycle entry point with
+  persistent state, decision authority, consolidated architecture approval, review coordination.
+- **Engineering experience** (`global/skills/engineering-experience/`, `global/experience/`): curated
+  patterns with `validationStatus` and tag-based retrieval CLI.
+- **Project engineering state** (`docs/engineering/`, `scripts/engineering/cli.py`): project-state,
+  decisions, assumptions, artifact dependencies, findings, validators, lifecycle transitions, impact
+  analysis.
+- **Architecture baseline** (`docs/architecture/baseline/`): machine-readable contract for HLD/LLD consistency.
+- **Workflow evaluations** (`evals/workflow-evals/`): 12 orchestration scenarios + deterministic fixture tests.
+- Template `init` scaffolds engineering directories; `template_tool.py verify` runs engineering tests and
+  optional project state validation.
+
+### Changed
+- `/system-architecture` integrates baseline and points to orchestrator for approval packaging.
+- Global and project `CLAUDE.md` / engineering-workflow rules reference `/engineering-orchestrator`.
+- Global skill count expectation in verify: ≥11 skills.
+
 ## [1.0.0] - 2026-12-04
 ### Added
 - Global layer source (`global/`): CLAUDE.md, 9 skills (product-discovery, system-architecture,

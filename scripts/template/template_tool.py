@@ -221,6 +221,7 @@ def next_steps(dest: Path) -> None:
 Next steps:
   cd "{dest}"
   claude                      # start Claude Code in the new project
+  > /engineering-orchestrator # lifecycle entry (state in docs/engineering/)
   > /product-discovery        # PRD → docs/product/
   > /system-architecture      # HLD/LLD → docs/architecture/
   scripts/verify.sh fast      # verification entry point (evidence in .verification/)
@@ -258,7 +259,13 @@ def cmd_init(a: argparse.Namespace) -> int:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(data)
             os.chmod(out, mode)
-        for d in ("docs/product", "docs/architecture/adr", "docs/runbooks"):
+        for d in (
+            "docs/product",
+            "docs/architecture/adr",
+            "docs/architecture/baseline",
+            "docs/runbooks",
+            "docs/engineering/lessons",
+        ):
             (staging / d).mkdir(parents=True, exist_ok=True)
             (staging / d / ".gitkeep").touch()
         write_lock(staging, t, variables, stacks, files)
@@ -734,7 +741,7 @@ def verify_template(t: Path, r: Report) -> None:
             f"docs/templates/{name}.md missing",
         )
     skills = sorted((t / "global/skills").glob("*/SKILL.md"))
-    r.check(len(skills) >= 9, f"expected ≥9 global skills, found {len(skills)}")
+    r.check(len(skills) >= 11, f"expected ≥11 global skills, found {len(skills)}")
     for s in skills:
         fm = frontmatter(s)
         rel = s.relative_to(t)
@@ -796,10 +803,64 @@ def verify_template(t: Path, r: Report) -> None:
             r.check(h in text, f"{sc.relative_to(t)}: missing section '{h}'")
     for pat in load_excludes(t):
         r.check(not pat.startswith("/"), f".template-exclude: '{pat}' must be relative")
+    exp_idx = t / "global" / "experience" / "index.json"
+    r.check(exp_idx.exists(), "global/experience/index.json missing")
+    if exp_idx.exists():
+        try:
+            idx = json.loads(exp_idx.read_text())
+        except json.JSONDecodeError as e:
+            r.check(False, f"global/experience/index.json invalid JSON: {e}")
+            idx = {}
+        for entry in idx.get("entries", []):
+            rel = entry.get("path")
+            if rel:
+                r.check(
+                    (t / "global" / "experience" / rel).exists(),
+                    f"experience index path missing: {rel}",
+                )
+    r.check(
+        (t / "evals" / "workflow-evals" / "README.md").exists(),
+        "evals/workflow-evals/README.md missing",
+    )
+    eng_tests = t / "scripts" / "engineering" / "tests" / "test_engineering.py"
+    if eng_tests.exists():
+        p = subprocess.run(
+            [sys.executable, str(eng_tests)], capture_output=True, text=True, cwd=t
+        )
+        r.check(
+            p.returncode == 0,
+            "engineering tests failed:\n" + (p.stdout + p.stderr)[-2000:],
+        )
+    for eng_json in (
+        "docs/engineering/project-state.json",
+        "docs/engineering/decisions.json",
+        "docs/engineering/artifact-dependencies.json",
+    ):
+        r.check((t / eng_json).exists(), f"{eng_json} missing")
 
 
-def verify_project(p: Path, r: Report) -> None:
+def verify_project(p: Path, r: Report, t: Path | None = None) -> None:
     r.check((p / LOCK).exists(), f"{LOCK} missing")
+    if (p / "docs" / "engineering" / "project-state.json").exists():
+        cli = p / "scripts" / "engineering" / "cli.py"
+        if cli.exists():
+            tpl = t or template_root(None)
+            validate_cmd = [sys.executable, str(cli)]
+            if tpl.resolve() != p.resolve():
+                validate_cmd.extend(["--template", str(tpl)])
+            validate_cmd.extend(["validate", "--project", str(p), "--target", "all"])
+            proc = subprocess.run(
+                validate_cmd,
+                capture_output=True,
+                text=True,
+                cwd=p,
+                env={**os.environ, "AI_ENGINEERING_TEMPLATE": str(tpl)},
+            )
+            r.check(
+                proc.returncode == 0,
+                "engineering state validation failed:\n"
+                + (proc.stdout + proc.stderr)[-1500:],
+            )
     if (p / LOCK).exists():
         lock = json.loads((p / LOCK).read_text())
         r.check(bool(lock.get("files")), "lock has no files")
@@ -827,9 +888,10 @@ def cmd_verify(a: argparse.Namespace) -> int:
     r = Report()
     if a.project:
         root = Path(a.project).expanduser().resolve()
+        tpl = template_root(a.template)
         verify_settings(root, r)
         verify_common(root, r)
-        verify_project(root, r)
+        verify_project(root, r, t=tpl)
     else:
         root = template_root(a.template)
         verify_settings(root, r)

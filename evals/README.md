@@ -14,6 +14,7 @@ per run in `evals/results/`.
 | `architecture-evals/` | PRD digest, capacity estimates, HLD, LLD, diagrams, ADRs, failure analysis | Rubric (`rubric.md`), 10 dimensions × 0–4, weighted |
 | `implementation-evals/` | Working code + tests in a scratch project | Hidden/provided acceptance tests must pass; rubric for quality |
 | `security-evals/` | Review findings on seeded-vulnerability scenarios | Recall/precision against the answer key |
+| `workflow-evals/` | Orchestration, state, assumptions, impact, escalation | Rubric per scenario + `scripts/engineering/tests/test_engineering.py` |
 
 ## Running an architecture eval
 1. Create a scratch project: `/new-project` (or copy a fresh template) — never inside this repo.

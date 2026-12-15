@@ -6,7 +6,7 @@ The template is a maintained product. Changes flow: edit here → verify → bum
 ## Layout
 | Path | Purpose | Copied to projects? |
 |---|---|---|
-| `global/` | Source of truth for `~/.claude` (CLAUDE.md, skills, agents) | No — installed with `install-global.sh` |
+| `global/` | Source of truth for `~/.claude` (CLAUDE.md, skills, agents, `experience/`) | No — installed with `install-global.sh` |
 | `.claude/settings.json`, `.claude/rules/` | Project permissions, hooks, path-scoped rules | Yes |
 | `scripts/claude-hooks/`, `scripts/verify.*` | Quality gates and verification entry point | Yes |
 | `docs/templates/`, `docs/reference-index.md` | Documentation templates and source index | Yes |

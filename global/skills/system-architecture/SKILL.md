@@ -65,12 +65,16 @@ explicitly as `ASSUMPTION-n` and get the user to confirm the important ones.
     consequences, revisit trigger.
 15. **Independent review.** Invoke the `architecture-reviewer` agent (and `database-reviewer`,
     `security-reviewer`, `performance-reviewer` where relevant) on the produced documents. Record
-    findings and resolutions. **GATE: user approves HLD/LLD before implementation.**
+    findings and resolutions. Prefer `/engineering-orchestrator` for a **single consolidated approval
+    package** after bounded remediation instead of multiple conversational gates.
+16. **Architecture baseline.** Maintain `docs/architecture/baseline/baseline.json` (component IDs, data
+    ownership, interfaces). HLD/LLD reference baseline version; material deviations require ADR + impact
+    analysis (`python3 scripts/engineering/cli.py impact`).
 
 ## Deliverables
-`docs/architecture/`: `hld.md`, `lld-<component>.md`, `capacity.md`, `failure-analysis.md`,
-`deployment.md`, `cost.md`, `adr/NNNN-*.md`; diagrams embedded as Mermaid. Keep diagrams and prose
-consistent — if you change one, change the other in the same edit.
+`docs/architecture/`: `baseline/baseline.json`, `hld.md`, `lld-<component>.md`, `capacity.md`,
+`failure-analysis.md`, `deployment.md`, `cost.md`, `adr/NNNN-*.md`; diagrams embedded as Mermaid.
+Keep diagrams, baseline, and prose consistent — if you change one, change the others in the same edit.
 
 ## Quality checklist
 - [ ] Every component traces to a requirement or a calculation; nothing is there "for scale" alone.

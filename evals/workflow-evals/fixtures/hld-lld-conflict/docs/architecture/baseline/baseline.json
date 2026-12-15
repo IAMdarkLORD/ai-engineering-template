@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "status": "approved",
+  "approvedAt": "2026-01-01",
+  "requirementRefs": ["FR-FEED"],
+  "decisionRefs": ["DEC-FEED-OWNERSHIP"],
+  "components": [
+    { "componentId": "timeline-service", "responsibility": "Feed timeline assembly and read path" },
+    { "componentId": "post-service", "responsibility": "Post creation" }
+  ],
+  "dataOwnership": [
+    { "entity": "FeedItem", "ownerComponentId": "timeline-service" }
+  ],
+  "interfaces": [],
+  "constraints": []
+}

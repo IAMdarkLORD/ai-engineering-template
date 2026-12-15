@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "project": { "name": "Fixture", "slug": "fixture", "stack": "none", "created": "2026-01-01" },
+  "lifecycle": { "phase": "INTERNAL_REVIEW", "status": "in_progress", "skippedPhases": [] },
+  "requirementsVersion": "1.0.0",
+  "architectureBaselineVersion": "1.0.0",
+  "outstandingHumanDecisions": [],
+  "nextActions": [],
+  "reviewPolicy": { "maxRemediationRounds": 3 },
+  "remediationRound": 0,
+  "lastCompletedOperation": { "at": "2026-01-01", "operation": "fixture", "notes": "" }
+}

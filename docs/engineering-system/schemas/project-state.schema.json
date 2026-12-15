@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ai-engineering-template/project-state",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "project",
+    "lifecycle",
+    "requirementsVersion",
+    "architectureBaselineVersion",
+    "reviewPolicy",
+    "lastCompletedOperation"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "minimum": 1 },
+    "project": {
+      "type": "object",
+      "required": ["name", "slug"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "slug": { "type": "string", "minLength": 1 },
+        "stack": { "type": "string" },
+        "created": { "type": "string" }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "required": ["phase", "status"],
+      "properties": {
+        "phase": {
+          "type": "string",
+          "enum": [
+            "DISCOVERY",
+            "REQUIREMENTS_DRAFT",
+            "ARCHITECTURE_DRAFT",
+            "INTERNAL_REVIEW",
+            "HUMAN_DECISION_REQUIRED",
+            "ARCHITECTURE_APPROVED",
+            "COMPONENT_DESIGN",
+            "IMPLEMENTATION",
+            "VERIFICATION",
+            "PRODUCTION_READINESS",
+            "COMPLETE"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "blocked", "complete"]
+        },
+        "skippedPhases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["phase", "reason"],
+            "properties": {
+              "phase": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "requirementsVersion": { "type": "string" },
+    "architectureBaselineVersion": { "type": ["string", "null"] },
+    "outstandingHumanDecisions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "nextActions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "description", "blockedBy"],
+        "properties": {
+          "id": { "type": "string" },
+          "description": { "type": "string" },
+          "blockedBy": { "type": "array", "items": { "type": "string" } },
+          "skill": { "type": "string" }
+        }
+      }
+    },
+    "reviewPolicy": {
+      "type": "object",
+      "required": ["maxRemediationRounds"],
+      "properties": {
+        "maxRemediationRounds": { "type": "integer", "minimum": 1, "maximum": 10 }
+      }
+    },
+    "remediationRound": { "type": "integer", "minimum": 0 },
+    "lastCompletedOperation": {
+      "type": "object",
+      "required": ["at", "operation"],
+      "properties": {
+        "at": { "type": "string" },
+        "operation": { "type": "string" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

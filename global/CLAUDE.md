@@ -43,9 +43,12 @@ continuous improvement. Artifacts go in `docs/` using `docs/templates/` when the
 
 ## Personal skills (invoke with `/name`, or Claude loads them when relevant)
 
-`/product-discovery` · `/system-architecture` · `/backend-engineering` · `/frontend-engineering` ·
-`/verification` · `/performance-engineering` · `/production-readiness` · `/new-project` ·
-`/sync-engineering-template`
+`/engineering-orchestrator` · `/product-discovery` · `/system-architecture` · `/backend-engineering` ·
+`/frontend-engineering` · `/verification` · `/performance-engineering` · `/production-readiness` ·
+`/engineering-experience` · `/new-project` · `/sync-engineering-template`
+
+For non-trivial work, prefer `/engineering-orchestrator` so progress lives in `docs/engineering/`
+rather than chat history.
 
 ## Specialist agents (independent reviewers; use for non-trivial work)
 

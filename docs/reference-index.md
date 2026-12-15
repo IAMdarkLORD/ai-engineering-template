@@ -7,6 +7,7 @@ version you actually use. These are links and focused pointers — not copies of
 |---|---|---|
 | Claude Code configuration | https://code.claude.com/docs/en/overview · `/skills`, `/sub-agents`, `/hooks`, `/settings`, `/memory`, `/plugins` pages | Skill/agent frontmatter, hook events and I/O, permission rule syntax, CLAUDE.md and rules loading |
 | Claude Code plugins | https://code.claude.com/docs/en/discover-plugins · https://github.com/anthropics/claude-plugins-official · https://github.com/anthropics/knowledge-work-plugins (`engineering`) | Installing/vetting plugins and marketplaces |
+| Engineering orchestration (this template) | `docs/engineering-system/README.md` (template repo only) · `docs/engineering/` · `/engineering-orchestrator` | Persistent lifecycle state and decision authority |
 | Agentic dev workflow | Superpowers — https://github.com/obra/superpowers | TDD, planning, systematic debugging, code-review loops |
 | Architecture modelling | C4 model — https://c4model.com/ | Context/container/component diagrams, notation |
 | Architecture patterns | Martin Fowler — https://martinfowler.com/architecture/ · https://martinfowler.com/articles/patterns-of-distributed-systems/ · microservices.io — https://microservices.io/patterns/ | Monolith-first, strangler fig, sagas, outbox, distributed-systems patterns |

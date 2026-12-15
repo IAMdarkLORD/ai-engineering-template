@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "project": {
+    "name": "{{PROJECT_NAME}}",
+    "slug": "{{PROJECT_SLUG}}",
+    "stack": "{{STACK}}",
+    "created": "{{CREATED}}"
+  },
+  "lifecycle": {
+    "phase": "DISCOVERY",
+    "status": "not_started",
+    "skippedPhases": []
+  },
+  "requirementsVersion": "0.0.0",
+  "architectureBaselineVersion": null,
+  "outstandingHumanDecisions": [],
+  "nextActions": [
+    {
+      "id": "ACTION-INIT",
+      "description": "Run /engineering-orchestrator to inspect inputs and begin or resume the lifecycle.",
+      "blockedBy": [],
+      "skill": "engineering-orchestrator"
+    }
+  ],
+  "reviewPolicy": {
+    "maxRemediationRounds": 3
+  },
+  "remediationRound": 0,
+  "lastCompletedOperation": {
+    "at": "{{CREATED}}",
+    "operation": "project_initialized",
+    "notes": "Engineering state scaffolded from ai-engineering-template."
+  }
+}

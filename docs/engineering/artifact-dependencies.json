@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "artifactId": "PRD",
+      "path": "docs/product/PRD.md",
+      "version": "0.0.0",
+      "status": "draft",
+      "upstreamVersions": {},
+      "requirementRefs": [],
+      "adrRefs": [],
+      "baselineVersion": null,
+      "dependencies": []
+    }
+  ]
+}

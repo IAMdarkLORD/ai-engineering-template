@@ -12,6 +12,7 @@ CLAUDE.local.md
 
 # Verification evidence and sync backups (local, may contain environment details)
 .verification/
+.engineering/
 .template-sync-backup/
 
 # Build output and dependencies

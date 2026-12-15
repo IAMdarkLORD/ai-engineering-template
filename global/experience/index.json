@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "EXP-OUTBOX-001",
+      "path": "distributed-systems/transactional-outbox.md",
+      "title": "Transactional outbox for reliable side effects",
+      "tags": ["messaging", "postgres", "reliability", "payments"],
+      "validationStatus": "VERIFIED",
+      "summary": "Publish events after commit by writing to an outbox table in the same DB transaction."
+    },
+    {
+      "id": "EXP-FEED-001",
+      "path": "distributed-systems/fan-out-write-vs-read.md",
+      "title": "Fan-out on write vs fan-out on read",
+      "tags": ["feed", "social", "scaling", "celebrity"],
+      "validationStatus": "VERIFIED",
+      "summary": "Trade-offs between precomputed timelines and query-time assembly for heterogeneous follower graphs."
+    },
+    {
+      "id": "EXP-CACHE-001",
+      "path": "performance/cache-stampede.md",
+      "title": "Cache stampede mitigation",
+      "tags": ["cache", "redis", "performance", "hot-key"],
+      "validationStatus": "VERIFIED",
+      "summary": "Use request coalescing, jittered TTL, and probabilistic early refresh before expiry."
+    },
+    {
+      "id": "EXP-KAFKA-001",
+      "path": "distributed-systems/idempotent-kafka-consumers.md",
+      "title": "Idempotent Kafka consumers",
+      "tags": ["kafka", "messaging", "ordering", "idempotency"],
+      "validationStatus": "VERIFIED",
+      "summary": "At-least-once delivery requires idempotent handlers and careful partition key design."
+    },
+    {
+      "id": "EXP-DB-001",
+      "path": "database/connection-pool-exhaustion.md",
+      "title": "Connection pool exhaustion",
+      "tags": ["database", "postgres", "reliability", "performance"],
+      "validationStatus": "VERIFIED",
+      "summary": "Unbounded concurrency and slow queries starve pools; bound parallelism and enforce timeouts."
+    },
+    {
+      "id": "EXP-DB-002",
+      "path": "database/hot-partitions.md",
+      "title": "Hot partitions and hot keys",
+      "tags": ["database", "sharding", "feed", "celebrity"],
+      "validationStatus": "VERIFIED",
+      "summary": "Skewed access patterns defeat horizontal scale unless you split hot keys or cache aggressively."
+    },
+    {
+      "id": "EXP-API-001",
+      "path": "backend/api-rate-limiting.md",
+      "title": "API rate limiting patterns",
+      "tags": ["api", "security", "abuse", "performance"],
+      "validationStatus": "VERIFIED",
+      "summary": "Token bucket at the edge plus per-tenant budgets; fail open only with explicit product approval."
+    },
+    {
+      "id": "EXP-DB-003",
+      "path": "database/zero-downtime-migrations.md",
+      "title": "Zero-downtime schema migrations",
+      "tags": ["database", "migrations", "reliability", "deploy"],
+      "validationStatus": "VERIFIED",
+      "summary": "Expand-contract pattern: add nullable columns, dual-write, backfill, then drop old paths."
+    }
+  ]
+}
