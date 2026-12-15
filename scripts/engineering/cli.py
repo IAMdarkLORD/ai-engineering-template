@@ -3,13 +3,13 @@
 
 Standard library only.
 
-  validate    --project DIR [--target all|state|decisions|artifacts|baseline|findings]
-  transition  --project DIR --to PHASE [--force]
-  impact      --project DIR --artifact ARTIFACT_ID [--upstream ARTIFACT_ID]
-  experience  --tags tag1,tag2   # requires --template on parent parser
+  validate          --project DIR [--target all|state|decisions|artifacts|baseline|findings|lld]
+  transition        --project DIR --to PHASE [--force]
+  approve-baseline  --project DIR --approver HUMAN_NAME
+  impact            --project DIR --artifact ARTIFACT_ID [--upstream ARTIFACT_ID] [--dry-run]
+  experience        --tags tag1,tag2
 
-Global flag `--template` must appear **before** the subcommand, e.g.
-`cli.py --template $AI_ENGINEERING_TEMPLATE validate --project .`
+Global flag ``--template`` must appear **before** the subcommand.
 """
 
 from __future__ import annotations
@@ -23,16 +23,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from engineering_lib import (
+from baseline_approve import approve_baseline  # noqa: E402
+from engineering_lib import (  # noqa: E402
     PHASE_ORDER,
-    VALID_TRANSITIONS,
     analyze_impact,
     load_json,
     search_experience,
     validate_all,
+    validate_artifacts,
     validate_baseline,
+    validate_decisions_assumptions,
+    validate_experience_index,
+    validate_findings,
     validate_phase_transition,
 )
+from io_utils import atomic_write_json  # noqa: E402
+from lld_validate import validate_lld  # noqa: E402
 
 
 def _template_root(arg: str | None) -> Path | None:
@@ -51,7 +57,7 @@ def _project_root(arg: str) -> Path:
     p = Path(arg).expanduser().resolve()
     if not (p / "docs" / "engineering" / "project-state.json").exists():
         print(f"error: {p} has no docs/engineering/project-state.json", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(2)
     return p
 
 
@@ -65,17 +71,18 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if target == "baseline":
         errors.extend(validate_baseline(root))
     if target == "artifacts":
-        from engineering_lib import validate_artifacts
-
         errors.extend(validate_artifacts(root))
     if target == "decisions":
-        from engineering_lib import validate_decisions_assumptions
-
         errors.extend(validate_decisions_assumptions(root))
     if target == "findings":
-        from engineering_lib import validate_findings
-
         errors.extend(validate_findings(root))
+    if target == "lld":
+        errors.extend(validate_lld(root, require_files=True))
+    if target == "experience":
+        if not template:
+            print("error: --template required for --target experience", file=sys.stderr)
+            return 2
+        errors.extend(validate_experience_index(template))
     if errors:
         print(f"validation FAILED ({len(errors)} issue(s)):")
         for e in errors:
@@ -91,7 +98,7 @@ def cmd_transition(args: argparse.Namespace) -> int:
     state = load_json(state_path)
     current = state["lifecycle"]["phase"]
     target = args.to
-    err = validate_phase_transition(current, target, force=args.force)
+    err = validate_phase_transition(root, current, target, force=args.force)
     if err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -105,25 +112,45 @@ def cmd_transition(args: argparse.Namespace) -> int:
         "operation": f"transition:{current}->{target}",
         "notes": args.notes or "",
     }
-    state_path.write_text(json.dumps(state, indent=2) + "\n")
+    atomic_write_json(state_path, state)
     print(f"transition OK: {current} -> {target}")
     return 0
 
 
+def cmd_approve_baseline(args: argparse.Namespace) -> int:
+    root = _project_root(args.project)
+    ok, message, _dup = approve_baseline(root, approver=args.approver)
+    if ok:
+        print(message)
+        return 0
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
 def cmd_impact(args: argparse.Namespace) -> int:
     root = _project_root(args.project)
-    report = analyze_impact(root, args.artifact, upstream_id=args.upstream)
+    report, graph_errors = analyze_impact(
+        root, args.artifact, upstream_id=args.upstream
+    )
+    if graph_errors and not report:
+        print(json.dumps({"errors": graph_errors}, indent=2))
+        return 1
+    payload = {"report": report, "graphErrors": graph_errors}
+    print(json.dumps(payload, indent=2))
+    if args.dry_run:
+        print("(dry-run: change-impact.md not modified)", file=sys.stderr)
+        return 0
     out = root / "docs" / "engineering" / "change-impact.md"
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    block = f"\n## {stamp} — impact on `{args.artifact}`\n\n"
-    if args.upstream:
-        block += f"Upstream change: `{args.upstream}`\n\n"
+    block = f"\n## {stamp} — impact from `{args.upstream or args.artifact}`\n\n"
     for row in report:
-        block += f"- **{row['artifactId']}** ({row['path']}): `{row['classification']}` — {row['reason']}\n"
+        block += (
+            f"- **{row['artifactId']}** ({row['path']}): "
+            f"`{row['classification']}` — {row['reason']}\n"
+        )
     if out.exists():
-        text = out.read_text()
+        text = out.read_text(encoding="utf-8")
         if "## Entries" in text:
-            text = text.replace("##_ENTRIES_ANCHOR_##", "")  # legacy
             parts = text.split("## Entries", 1)
             text = (
                 parts[0] + "## Entries" + block + (parts[1] if len(parts) > 1 else "")
@@ -131,9 +158,9 @@ def cmd_impact(args: argparse.Namespace) -> int:
         else:
             text += block
     else:
-        text = "# Change impact log\n" + block
-    out.write_text(text)
-    print(json.dumps(report, indent=2))
+        text = "# Change impact log\n\n## Entries" + block
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
     return 0
 
 
@@ -144,7 +171,7 @@ def cmd_experience(args: argparse.Namespace) -> int:
             "error: set AI_ENGINEERING_TEMPLATE or pass --template to the ai-engineering-template repo",
             file=sys.stderr,
         )
-        return 1
+        return 2
     tags = [t.strip() for t in args.tags.split(",") if t.strip()]
     hits = search_experience(template, tags=tags, query=args.query)
     print(json.dumps(hits, indent=2))
@@ -153,9 +180,7 @@ def cmd_experience(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--template", help="template repo (defaults to parent of scripts/engineering)"
-    )
+    ap.add_argument("--template", help="ai-engineering-template repo root")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("validate")
@@ -163,21 +188,45 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--target",
         default="all",
-        choices=("all", "state", "decisions", "artifacts", "baseline", "findings"),
+        choices=(
+            "all",
+            "state",
+            "decisions",
+            "artifacts",
+            "baseline",
+            "findings",
+            "lld",
+            "experience",
+        ),
     )
 
     p = sub.add_parser("transition")
     p.add_argument("--project", required=True)
     p.add_argument("--to", required=True, choices=PHASE_ORDER)
     p.add_argument(
-        "--force", action="store_true", help="allow non-adjacent skip transitions"
+        "--force",
+        action="store_true",
+        help="skip optional lifecycle phases only; never bypasses safety preconditions",
     )
     p.add_argument("--notes", default="")
+
+    p = sub.add_parser("approve-baseline")
+    p.add_argument("--project", required=True)
+    p.add_argument(
+        "--approver",
+        required=True,
+        help="Human approver identity (required; AI identities rejected)",
+    )
 
     p = sub.add_parser("impact")
     p.add_argument("--project", required=True)
     p.add_argument("--artifact", required=True)
     p.add_argument("--upstream", default=None)
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print JSON report only; do not append to change-impact.md",
+    )
 
     p = sub.add_parser("experience")
     p.add_argument("--tags", default="")
@@ -187,6 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     return {
         "validate": cmd_validate,
         "transition": cmd_transition,
+        "approve-baseline": cmd_approve_baseline,
         "impact": cmd_impact,
         "experience": cmd_experience,
     }[args.cmd](args)

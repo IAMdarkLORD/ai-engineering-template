@@ -13,6 +13,14 @@ references — not a duplicate of every diagram.
 When architecture is approved, increment `version` and set `project-state.json` →
 `architectureBaselineVersion`. Downstream artifacts must declare the baseline version they implement.
 
+### Versioning and approval policy
+
+- Draft baselines use `0.x.y` while iterating; set a non-zero `version` (e.g. `1.0.0`) before approval.
+- Human approval **only** via:
+  `python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human>"`
+- The CLI records `approvedBy`, `approvedAt`, and `approvalId`; it **rejects** AI/automated approver names.
+- Re-approving the same version is idempotent; changing an approved baseline requires a **new** `version` bump and review.
+
 Validate:
 
 ```bash

@@ -25,7 +25,7 @@ machine-readable architecture in `docs/architecture/baseline/baseline.json`.
 | ARCHITECTURE_DRAFT | `/system-architecture` (HLD + critical LLD only) |
 | INTERNAL_REVIEW | `architecture-reviewer`, `database-reviewer`, `security-reviewer`, `performance-reviewer` |
 | HUMAN_DECISION_REQUIRED | Present decision package only; continue independent work |
-| ARCHITECTURE_APPROVED | Freeze `baseline.json` version → `project-state.architectureBaselineVersion` |
+| ARCHITECTURE_APPROVED | Human freezes baseline via `cli.py approve-baseline --approver <name>` (never AI) |
 | COMPONENT_DESIGN | Progressive `lld-<component>.md` within baseline |
 | IMPLEMENTATION | `/backend-engineering`, `/frontend-engineering` |
 | VERIFICATION | `/verification` + `verification-agent` |
@@ -55,7 +55,7 @@ Tag sources: `user`, `document`, `research`, `inferred`.
 
 - HLD and LLDs must reference `baseline.version` and component IDs from `baseline.json`.
 - Material deviation: draft ADR, run `cli.py impact`, set affected artifacts to `NEEDS_REVIEW` / `STALE`.
-- Validate: `cli.py validate --target baseline`.
+- Validate: `cli.py validate --target baseline` and `--target lld` for each `lld-*.md` (JSON frontmatter).
 
 ## Consolidated architecture approval package (single gate)
 
@@ -66,7 +66,9 @@ After internal review + remediation (≤ `reviewPolicy.maxRemediationRounds`), p
 - Capacity assumptions (link assumptions IDs)
 - Review summary from `findings.json` (critical/high resolved or explicitly accepted)
 - Outstanding `HUMAN_APPROVAL_REQUIRED` items with scope
-- Explicit approval freezes baseline; routine component LLDs afterward do not need full re-approval
+- Human records approval only with:
+  `python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human>"`
+- Routine component LLDs afterward do not need full re-approval if they validate against the frozen baseline
 
 ## Review coordination
 
@@ -79,7 +81,7 @@ After remediation, re-invoke the **same** reviewer agent; do not weaken findings
 ## Experience retrieval
 
 Before architecture or risky implementation, run `/engineering-experience` or:
-`python3 scripts/engineering/cli.py experience --tags <relevant>`.
+`python3 scripts/engineering/cli.py --template $AI_ENGINEERING_TEMPLATE experience --tags <relevant>`.
 Pass only relevant entries into the specialist skill prompt — never load the full library.
 
 ## Progressive LLD

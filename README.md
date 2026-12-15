@@ -77,8 +77,10 @@ artifact dependencies, review findings) and `docs/architecture/baseline/baseline
 
 ```bash
 python3 scripts/engineering/cli.py validate --project .
+python3 scripts/engineering/cli.py validate --project . --target lld
+python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human name>"
 python3 scripts/engineering/cli.py transition --project . --to ARCHITECTURE_DRAFT
-python3 scripts/engineering/cli.py impact --project . --artifact HLD --upstream PRD
+python3 scripts/engineering/cli.py impact --project . --artifact HLD --upstream PRD --dry-run
 ```
 
 ## Template versioning and sync

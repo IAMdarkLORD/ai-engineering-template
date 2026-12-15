@@ -7,6 +7,7 @@
       "title": "Transactional outbox for reliable side effects",
       "tags": ["messaging", "postgres", "reliability", "payments"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "established_pattern",
       "summary": "Publish events after commit by writing to an outbox table in the same DB transaction."
     },
     {
@@ -15,6 +16,7 @@
       "title": "Fan-out on write vs fan-out on read",
       "tags": ["feed", "social", "scaling", "celebrity"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "context_dependent",
       "summary": "Trade-offs between precomputed timelines and query-time assembly for heterogeneous follower graphs."
     },
     {
@@ -23,6 +25,7 @@
       "title": "Cache stampede mitigation",
       "tags": ["cache", "redis", "performance", "hot-key"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "established_pattern",
       "summary": "Use request coalescing, jittered TTL, and probabilistic early refresh before expiry."
     },
     {
@@ -31,6 +34,7 @@
       "title": "Idempotent Kafka consumers",
       "tags": ["kafka", "messaging", "ordering", "idempotency"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "established_pattern",
       "summary": "At-least-once delivery requires idempotent handlers and careful partition key design."
     },
     {
@@ -39,6 +43,7 @@
       "title": "Connection pool exhaustion",
       "tags": ["database", "postgres", "reliability", "performance"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "established_pattern",
       "summary": "Unbounded concurrency and slow queries starve pools; bound parallelism and enforce timeouts."
     },
     {
@@ -47,6 +52,7 @@
       "title": "Hot partitions and hot keys",
       "tags": ["database", "sharding", "feed", "celebrity"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "threshold_requires_validation",
       "summary": "Skewed access patterns defeat horizontal scale unless you split hot keys or cache aggressively."
     },
     {
@@ -55,6 +61,7 @@
       "title": "API rate limiting patterns",
       "tags": ["api", "security", "abuse", "performance"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "established_pattern",
       "summary": "Token bucket at the edge plus per-tenant budgets; fail open only with explicit product approval."
     },
     {
@@ -63,6 +70,7 @@
       "title": "Zero-downtime schema migrations",
       "tags": ["database", "migrations", "reliability", "deploy"],
       "validationStatus": "VERIFIED",
+      "evidenceClass": "reproducible_evidence",
       "summary": "Expand-contract pattern: add nullable columns, dual-write, backfill, then drop old paths."
     }
   ]

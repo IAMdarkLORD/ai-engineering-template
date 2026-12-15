@@ -6,6 +6,21 @@ MINOR for new capabilities, PATCH for fixes and wording.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-15
+### Added
+- `validate --target lld`: JSON frontmatter validation against `baseline.json` (componentId, ownership, version).
+- `approve-baseline`: human-only baseline freeze with prerequisite checks and idempotent re-approval.
+- Lifecycle transition preconditions (`IMPLEMENTATION`, `ARCHITECTURE_APPROVED`, `COMPLETE`); `--force` cannot bypass them.
+- Dependency impact rewrite with per-edge version comparison, transitive reporting, cycle detection, `--dry-run`.
+- Experience index `evidenceClass` validation and stricter index checks.
+
+### Changed
+- `product-discovery`, `system-architecture`, orchestrator: single lifecycle authority; removed competing approval gates when orchestrated.
+- WF-03 fixture enforced via production `validate_lld`.
+
+### Fixed
+- Impact analysis no longer compares unrelated artifact versions when walking the graph.
+
 ## [2.0.0] - 2026-12-15
 ### Added
 - **Engineering orchestrator** (`global/skills/engineering-orchestrator/`): lifecycle entry point with

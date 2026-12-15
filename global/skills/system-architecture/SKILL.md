@@ -18,6 +18,11 @@ FRs, NFRs with numbers (users, peak factor, latency, availability, retention, RP
 (budget, team, deadline, compliance). If missing, run `/product-discovery` or state assumptions
 explicitly as `ASSUMPTION-n` and get the user to confirm the important ones.
 
+## Orchestrator integration (return structured hand-off)
+When `/engineering-orchestrator` delegates here, end with: `phaseComplete`, `artifactsWritten`,
+`decisionIds`, `findingsSummary`, `blockers`, `recommendedNextPhase`. Do **not** request consolidated
+architecture approval — the orchestrator owns the single approval package and `approve-baseline` CLI step.
+
 ## Workflow (produce each artifact; pause at the gates)
 
 1. **Requirements digest.** Restate FRs and NFRs as a table; identify the 3–5 architecturally
@@ -34,7 +39,9 @@ explicitly as `ASSUMPTION-n` and get the user to confirm the important ones.
    modules first, services only if justified. See `references/architecture-styles.md`.
 4. **Alternatives (≥2, usually 3).** E.g. modular monolith vs. monolith + async workers vs. services.
    Compare in a table against the ASRs: complexity, operability, latency, consistency, cost, team fit,
-   time-to-market, reversibility. Recommend one. **GATE: user approves the direction.**
+   time-to-market, reversibility. Recommend one and record in `decisions.json`. When run **standalone**,
+   pause for user confirmation of direction. When run **via `/engineering-orchestrator`**, return the
+   recommendation and trade-offs to the orchestrator — do not open a separate architecture approval gate.
 5. **HLD.** C4 Context and Container diagrams (Mermaid — see `references/diagrams.md`), data stores and
    why, sync vs async interactions, API style (REST/gRPC/GraphQL/WebSocket), caching layers, messaging,
    identity & trust boundaries, deployment topology (regions/AZs), observability. Use

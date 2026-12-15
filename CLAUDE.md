@@ -25,6 +25,8 @@ This file holds what is specific to **this** project. Keep it short (< ~100 line
 | Review DB migrations | `scripts/verify.sh migrations` |
 | Hook self-tests | `python3 scripts/claude-hooks/tests/test_hooks.py` |
 | Engineering state validate | `python3 scripts/engineering/cli.py validate --project .` |
+| LLD vs baseline check | `python3 scripts/engineering/cli.py validate --project . --target lld` |
+| Freeze architecture baseline | `python3 scripts/engineering/cli.py approve-baseline --project . --approver "<human>"` |
 <!-- Add run/build/dev-server commands once the stack exists. -->
 
 ## Workflow for this project

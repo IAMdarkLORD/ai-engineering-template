@@ -22,6 +22,8 @@
       "skill": "engineering-orchestrator"
     }
   ],
+  "readinessCriteriaMet": false,
+  "completionExemption": null,
   "reviewPolicy": {
     "maxRemediationRounds": 3
   },

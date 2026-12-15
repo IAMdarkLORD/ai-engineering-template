@@ -160,6 +160,8 @@ def validate_artifacts(root: Path) -> list[str]:
                 errors.append(
                     f"artifact {a.get('artifactId')}: broken dependency {dep}"
                 )
+    _, _, graph_errors = _artifact_registry(root)
+    errors.extend(graph_errors)
     state = load_json(_eng(root) / "project-state.json")
     bv = state.get("architectureBaselineVersion")
     for a in arts:
@@ -233,6 +235,61 @@ def validate_findings(root: Path) -> list[str]:
     return errors
 
 
+def transition_preconditions(root: Path, target: str) -> list[str]:
+    """Mandatory checks --force cannot bypass."""
+    errors: list[str] = []
+    eng = _eng(root)
+    state_path = eng / "project-state.json"
+    baseline_path = root / "docs" / "architecture" / "baseline" / "baseline.json"
+    if not state_path.exists():
+        return ["project-state.json missing"]
+    state = load_json(state_path)
+    baseline = load_json(baseline_path) if baseline_path.exists() else {}
+    bv = state.get("architectureBaselineVersion")
+    bl_st = baseline.get("status")
+
+    if target == "ARCHITECTURE_APPROVED":
+        if bl_st != "approved":
+            errors.append(
+                "ARCHITECTURE_APPROVED requires approved baseline "
+                "(run: cli.py approve-baseline --approver <human>)"
+            )
+        if not bv:
+            errors.append(
+                "ARCHITECTURE_APPROVED requires architectureBaselineVersion in project-state"
+            )
+
+    if target == "IMPLEMENTATION":
+        if not bv:
+            errors.append("IMPLEMENTATION requires architectureBaselineVersion")
+        if bl_st != "approved":
+            errors.append("IMPLEMENTATION requires baseline.json status approved")
+
+    if target == "COMPLETE":
+        exempt = state.get("completionExemption")
+        ready = state.get("readinessCriteriaMet") is True
+        phase = state.get("lifecycle", {}).get("phase")
+        if not ready:
+            if not (
+                isinstance(exempt, dict)
+                and exempt.get("authorizedBy")
+                and exempt.get("reason")
+            ):
+                errors.append(
+                    "COMPLETE requires readinessCriteriaMet=true or completionExemption "
+                    "with authorizedBy and reason"
+                )
+        if (
+            phase not in ("PRODUCTION_READINESS", "VERIFICATION", "COMPLETE")
+            and not ready
+        ):
+            if not exempt:
+                errors.append(
+                    "COMPLETE usually follows PRODUCTION_READINESS (or document completionExemption)"
+                )
+    return errors
+
+
 def validate_all(root: Path, template: Path | None) -> list[str]:
     errors: list[str] = []
     eng = _eng(root)
@@ -259,13 +316,68 @@ def validate_all(root: Path, template: Path | None) -> list[str]:
     errors.extend(validate_findings(root))
     errors.extend(validate_baseline(root))
     if template:
-        idx = template / "global" / "experience" / "index.json"
-        if not idx.exists():
-            errors.append("template: global/experience/index.json missing")
+        errors.extend(validate_experience_index(template))
     return errors
 
 
-def validate_phase_transition(current: str, target: str, *, force: bool) -> str | None:
+EXPERIENCE_STATUS = frozenset({"PROPOSED", "VERIFIED", "PROJECT_SPECIFIC", "REJECTED"})
+EVIDENCE_CLASS = frozenset(
+    {
+        "established_pattern",
+        "context_dependent",
+        "threshold_requires_validation",
+        "reproducible_evidence",
+    }
+)
+
+
+def validate_experience_index(template: Path) -> list[str]:
+    errors: list[str] = []
+    idx_path = template / "global" / "experience" / "index.json"
+    if not idx_path.exists():
+        errors.append("template: global/experience/index.json missing")
+        return errors
+    try:
+        idx = load_json(idx_path)
+    except json.JSONDecodeError as e:
+        return [f"experience index invalid JSON: {e}"]
+    if idx.get("schemaVersion") != 1:
+        errors.append("experience index: schemaVersion must be 1")
+    seen: set[str] = set()
+    for entry in idx.get("entries", []):
+        eid = entry.get("id")
+        if not eid:
+            errors.append("experience entry missing id")
+            continue
+        if eid in seen:
+            errors.append(f"experience duplicate id {eid}")
+        seen.add(eid)
+        st = entry.get("validationStatus")
+        if st not in EXPERIENCE_STATUS:
+            errors.append(f"experience {eid}: invalid validationStatus {st!r}")
+        ec = entry.get("evidenceClass")
+        if st == "VERIFIED" and ec not in EVIDENCE_CLASS:
+            errors.append(f"experience {eid}: VERIFIED requires evidenceClass")
+        path = entry.get("path")
+        if not path:
+            errors.append(f"experience {eid}: missing path")
+        elif not (template / "global" / "experience" / path).exists():
+            errors.append(f"experience {eid}: file missing at {path}")
+        tags = entry.get("tags")
+        if not isinstance(tags, list) or not tags:
+            errors.append(f"experience {eid}: tags must be a non-empty array")
+        elif any(not isinstance(t, str) or not t.strip() for t in tags):
+            errors.append(f"experience {eid}: invalid tag entry")
+    return errors
+
+
+def validate_phase_transition(
+    root: Path,
+    current: str,
+    target: str,
+    *,
+    force: bool,
+) -> str | None:
     if current not in PHASE_ORDER or target not in PHASE_ORDER:
         return "unknown phase"
     if current == target:
@@ -273,72 +385,145 @@ def validate_phase_transition(current: str, target: str, *, force: bool) -> str 
     ci, ti = PHASE_ORDER.index(current), PHASE_ORDER.index(target)
     if ti < ci:
         return "backward transitions are not allowed"
-    if target in VALID_TRANSITIONS.get(current, set()):
-        return None
-    if force and ti > ci:
-        return None
-    return f"invalid transition {current} -> {target} (use --force to skip forward)"
+    allowed = target in VALID_TRANSITIONS.get(current, set())
+    if not allowed and not (force and ti > ci):
+        return f"invalid transition {current} -> {target} (use --force to skip optional phases only)"
+    pre = transition_preconditions(root, target)
+    if pre:
+        return "mandatory preconditions failed: " + "; ".join(pre)
+    return None
+
+
+def _artifact_registry(
+    root: Path,
+) -> tuple[dict[str, dict], dict[str, list[str]], list[str]]:
+    """Returns (id->artifact, reverse-deps, errors)."""
+    errors: list[str] = []
+    reg = load_json(_eng(root) / "artifact-dependencies.json")
+    arts_list = reg.get("artifacts", [])
+    arts = {a["artifactId"]: a for a in arts_list if a.get("artifactId")}
+    ids = set(arts)
+    reverse: dict[str, list[str]] = {i: [] for i in ids}
+    for a in arts_list:
+        aid = a.get("artifactId")
+        if not aid:
+            continue
+        for dep in a.get("dependencies", []):
+            if dep not in ids:
+                errors.append(f"artifact {aid}: unknown dependency {dep}")
+            else:
+                reverse.setdefault(dep, []).append(aid)
+
+    color = dict.fromkeys(ids, 0)  # 0=unseen, 1=stack, 2=done
+
+    def visit(n: str) -> None:
+        color[n] = 1
+        for dep in arts[n].get("dependencies", []):
+            if dep not in ids:
+                continue
+            if color[dep] == 1:
+                errors.append(f"dependency cycle detected: {n} -> {dep}")
+            elif color[dep] == 0:
+                visit(dep)
+        color[n] = 2
+
+    for aid in ids:
+        if color[aid] == 0:
+            visit(aid)
+    return arts, reverse, errors
 
 
 def analyze_impact(
-    root: Path, artifact_id: str, *, upstream_id: str | None
-) -> list[dict[str, str]]:
-    reg = load_json(_eng(root) / "artifact-dependencies.json")
-    arts = {a["artifactId"]: a for a in reg.get("artifacts", []) if a.get("artifactId")}
+    root: Path,
+    artifact_id: str,
+    *,
+    upstream_id: str | None,
+) -> tuple[list[dict[str, str]], list[str]]:
+    """
+    Analyze downstream impact when ``upstream_id`` (or ``artifact_id``) version changed.
+    Returns (report rows, graph errors e.g. cycles).
+    """
+    arts, reverse, graph_errors = _artifact_registry(root)
+    if graph_errors:
+        return (
+            [
+                {
+                    "artifactId": artifact_id,
+                    "path": "",
+                    "classification": "REQUIRES_HUMAN_DECISION",
+                    "reason": graph_errors[0],
+                }
+            ],
+            graph_errors,
+        )
+
     if artifact_id not in arts:
-        return [
-            {
-                "artifactId": artifact_id,
-                "path": "",
-                "classification": "REQUIRES_HUMAN_DECISION",
-                "reason": "unknown artifact",
-            }
-        ]
-    start = upstream_id or artifact_id
-    if start not in arts:
-        return []
-    upstream = arts[start]
-    visited: set[str] = set()
+        return (
+            [
+                {
+                    "artifactId": artifact_id,
+                    "path": "",
+                    "classification": "REQUIRES_HUMAN_DECISION",
+                    "reason": "unknown artifact",
+                }
+            ],
+            [],
+        )
+
+    changed = upstream_id or artifact_id
+    if changed not in arts:
+        return [], [f"upstream artifact {changed!r} not in registry"]
+
+    changed_art = arts[changed]
+    changed_ver = str(changed_art.get("version", ""))
+
     report: list[dict[str, str]] = []
+    seen: set[str] = set()
 
-    def walk(aid: str) -> None:
-        for a in reg.get("artifacts", []):
-            if aid in a.get("dependencies", []) and a.get("artifactId") not in visited:
-                visited.add(a["artifactId"])
-                up_ver = upstream.get("version")
-                recorded = (a.get("upstreamVersions") or {}).get(start)
-                if recorded and up_ver and recorded != up_ver:
-                    cls = "REQUIRES_UPDATE"
-                    reason = f"upstream {start} version {recorded} -> {up_ver}"
-                elif a.get("status") == "approved":
-                    cls = "NEEDS_REVIEW"
-                    reason = f"approved artifact depends on changed {start}"
-                else:
-                    cls = "NEEDS_REVIEW"
-                    reason = f"depends on {start}"
-                if a.get("artifactId") == artifact_id:
-                    cls = "REQUIRES_UPDATE"
-                report.append(
-                    {
-                        "artifactId": a["artifactId"],
-                        "path": a.get("path", ""),
-                        "classification": cls,
-                        "reason": reason,
-                    }
-                )
-                walk(a["artifactId"])
+    def classify_dependent(dep_id: str, direct_upstream: str) -> None:
+        if dep_id in seen:
+            return
+        seen.add(dep_id)
+        art = arts[dep_id]
+        up_ver = art.get("upstreamVersions") or {}
+        recorded = up_ver.get(direct_upstream)
+        upstream_ver = str(arts[direct_upstream].get("version", ""))
+        status = art.get("status", "draft")
 
-    walk(start)
-    if not report and artifact_id in arts:
+        if status == "stale":
+            cls, reason = "STALE", "artifact already marked stale"
+        elif recorded is not None and str(recorded) != upstream_ver:
+            cls = "REQUIRES_UPDATE"
+            reason = f"recorded {direct_upstream} version {recorded} != current {upstream_ver}"
+        else:
+            cls = "NEEDS_REVIEW"
+            reason = f"depends on changed artifact {changed} (via {direct_upstream})"
+
+        report.append(
+            {
+                "artifactId": dep_id,
+                "path": art.get("path", ""),
+                "classification": cls,
+                "reason": reason,
+            }
+        )
+        for child in reverse.get(dep_id, []):
+            classify_dependent(child, dep_id)
+
+    for dependent in reverse.get(changed, []):
+        classify_dependent(dependent, changed)
+
+    if not report:
+        focus = arts[artifact_id]
         report.append(
             {
                 "artifactId": artifact_id,
-                "path": arts[artifact_id].get("path", ""),
+                "path": focus.get("path", ""),
                 "classification": "UNAFFECTED",
-                "reason": "no downstream dependents matched",
+                "reason": f"no downstream dependents of changed artifact {changed}",
             }
         )
-    return report
+    return report, graph_errors
 
 
 def search_experience(

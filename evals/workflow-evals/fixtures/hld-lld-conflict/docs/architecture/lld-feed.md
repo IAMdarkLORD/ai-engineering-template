@@ -1,6 +1,11 @@
+---
+{"componentId":"feed-service","baselineVersion":"1.0.0","ownsEntities":["FeedItem"]}
+---
+
 # LLD: feed-service
 
-**Component:** `feed-service` (implements feed storage and assembly)
+Structured metadata above is authoritative; this prose is illustrative only.
 
 ## Data model
-`FeedItem` rows are owned and persisted by `feed-service` PostgreSQL schema.
+
+Feed assembly behaviour for the feed-service component.

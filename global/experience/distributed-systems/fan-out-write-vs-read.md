@@ -1,6 +1,7 @@
 # Fan-out on write vs fan-out on read
 
 - **validationStatus:** VERIFIED
+- **evidenceClass:** context_dependent (follower-count thresholds are not universal constants)
 - **tags:** feed, social, scaling, celebrity
 
 ## Problem
@@ -29,8 +30,12 @@ Small closed groups where full materialization fits in memory.
 ## Verification scenarios
 Load test post from 1M-follower account — p95 post API latency stays within NFR while fan-out completes asynchronously.
 
+## Evidence classification
+- **Pattern:** hybrid fan-out is widely documented for social timelines.
+- **Thresholds:** any numeric follower cap (e.g. 10k) must be validated against product traffic — do not treat as universally verified.
+
 ## References
-- High Scalability: Twitter timeline scaling articles (historical)
+- [Twitter timeline scaling (High Scalability, historical)](https://highscalability.com/blog/2013/7/16/the-architecture-twitter-uses-to-deal-with-150m-active-users.html)
 - `/system-architecture` capacity worksheet for write QPS
 
 ## Confidence

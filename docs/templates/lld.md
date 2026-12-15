@@ -1,5 +1,15 @@
 # Low-Level Design: <Component / Module>
 
+Machine-readable metadata **must** be JSON frontmatter (do not rely on prose for validation):
+
+```
+---
+{"componentId":"<baseline-componentId>","baselineVersion":"<semver>","ownsEntities":["EntityName"]}
+---
+```
+
+Validate with `python3 scripts/engineering/cli.py validate --project . --target lld`.
+
 | HLD link | | Status | | Owner | |
 |---|---|---|---|---|---|
 

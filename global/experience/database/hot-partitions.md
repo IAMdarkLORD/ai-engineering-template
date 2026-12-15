@@ -1,6 +1,7 @@
 # Hot partitions and hot keys
 
 - **validationStatus:** VERIFIED
+- **evidenceClass:** threshold_requires_validation
 - **tags:** database, sharding, feed, celebrity
 
 ## Problem
